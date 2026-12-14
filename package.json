@@ -1,0 +1,14 @@
+{
+  "name": "hwy-roadside-assistance",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Highway Roadside Assistance — Real-Time Rural & Highway Breakdown Rescue, Live Tow Truck Bidding, Cell-GPS Roaming, Mechanics & Winter Family Safety Hub",
+  "scripts": {
+    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build:frontend": "npm --prefix frontend run build",
+    "start": "npm --prefix backend start",
+    "test:backend": "npm --prefix backend test"
+  }
+}

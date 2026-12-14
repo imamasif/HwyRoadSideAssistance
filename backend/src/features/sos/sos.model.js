@@ -1,0 +1,132 @@
+import mongoose from "mongoose";
+
+const sosRequestSchema = new mongoose.Schema(
+  {
+    sosCode: { type: String, required: true, unique: true, index: true },
+    motoristName: { type: String, required: true, trim: true },
+    motoristPhone: { type: String, required: true, trim: true },
+    motoristEmail: { type: String, default: "", lowercase: true, trim: true },
+    vehicle: {
+      make: { type: String, required: true, trim: true },
+      model: { type: String, required: true, trim: true },
+      year: { type: Number, required: true },
+      color: { type: String, required: true, trim: true },
+      licensePlate: { type: String, default: "", uppercase: true, trim: true },
+      drivetrain: { type: String, enum: ["FWD", "RWD", "AWD", "4WD", "EV", "UNKNOWN"], default: "AWD" },
+      notes: { type: String, default: "" },
+    },
+    issueType: {
+      type: String,
+      enum: [
+        "ENGINE_FAILURE",
+        "FLAT_TIRE",
+        "DEAD_BATTERY",
+        "SNOW_DITCH_WINCH",
+        "OUT_OF_FUEL",
+        "OVERHEATING",
+        "ACCIDENT_TOW",
+        "LOCKOUT",
+        "OTHER",
+      ],
+      required: true,
+    },
+    issueDescription: { type: String, default: "" },
+    pickup: {
+      lat: { type: Number, required: true },
+      lng: { type: Number, required: true },
+      address: { type: String, required: true, trim: true },
+      highwayNote: { type: String, default: "" },
+    },
+    dropoff: {
+      lat: { type: Number, required: true },
+      lng: { type: Number, required: true },
+      address: { type: String, required: true, trim: true },
+      mechanicCode: { type: String, default: "" },
+      mechanicName: { type: String, default: "" },
+    },
+    searchRadiusKm: { type: Number, default: 100 },
+    towDistanceKm: { type: Number, default: 0 },
+    hasFamilyWithKids: { type: Boolean, default: false },
+    kidsCount: { type: Number, default: 0 },
+    weatherCondition: {
+      type: String,
+      enum: ["CLEAR", "RAIN_FOG", "SNOW_WINDY", "BLIZZARD_BLACK_ICE"],
+      default: "CLEAR",
+    },
+    roadsideCoverage: {
+      provider: {
+        type: String,
+        enum: [
+          "NONE",
+          "CAA",
+          "AAA",
+          "VISA_INFINITE",
+          "MASTERCARD_WORLD_ELITE",
+          "AMEX_PLATINUM",
+          "CANADIAN_TIRE_TRIANGLE",
+        ],
+        default: "NONE",
+      },
+      membershipId: { type: String, default: "" },
+    },
+    status: {
+      type: String,
+      enum: [
+        "OPEN_FOR_BIDS",
+        "EN_ROUTE_TO_PICKUP",
+        "ARRIVED_AT_VEHICLE",
+        "TOWING_TO_DROPOFF",
+        "COMPLETED",
+        "CANCELLED",
+      ],
+      default: "OPEN_FOR_BIDS",
+      index: true,
+    },
+    lockedBid: {
+      bidCode: { type: String, default: null },
+      providerCode: { type: String, default: null },
+      providerName: { type: String, default: null },
+      driverName: { type: String, default: null },
+      driverPhone: { type: String, default: null },
+      truckType: { type: String, default: null },
+      truckPlate: { type: String, default: null },
+      bidPrice: { type: Number, default: null },
+      etaMinutes: { type: Number, default: null },
+      lockedAt: { type: Date, default: null },
+    },
+    paymentStatus: {
+      type: String,
+      enum: ["UNPAID", "PAID"],
+      default: "UNPAID",
+    },
+    reviewSubmitted: { type: Boolean, default: false },
+    liveTracking: {
+      active: { type: Boolean, default: false },
+      phase: {
+        type: String,
+        enum: ["IDLE", "EN_ROUTE_TO_PICKUP", "ARRIVED_AT_VEHICLE", "TOWING_TO_DROPOFF", "COMPLETED"],
+        default: "IDLE",
+      },
+      startLat: { type: Number, default: null },
+      startLng: { type: Number, default: null },
+      towLat: { type: Number, default: null },
+      towLng: { type: Number, default: null },
+      targetLat: { type: Number, default: null },
+      targetLng: { type: Number, default: null },
+      targetLabel: { type: String, default: "" },
+      headingDeg: { type: Number, default: 0 },
+      speedKmh: { type: Number, default: 68 },
+      progressPct: { type: Number, default: 0 },
+      distanceRemainingKm: { type: Number, default: 0 },
+      etaMinutes: { type: Number, default: 0 },
+      estimatedArrivalClock: { type: String, default: "" },
+      locationSource: { type: String, default: "CELL_GPS_LIVE" },
+      lastUpdatedAt: { type: Date, default: null },
+    },
+  },
+  { timestamps: true }
+);
+
+export const SosRequestModel =
+  mongoose.models.HwySosRequest ||
+  mongoose.model("HwySosRequest", sosRequestSchema, "hwy_sos_requests");

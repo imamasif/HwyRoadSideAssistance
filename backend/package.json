@@ -1,0 +1,19 @@
+{
+  "name": "hwy-roadside-backend",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "test": "node --test tests/api.test.mjs"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "mongoose": "^8.9.5",
+    "wls-portal-app": "file:../../wls-portal-app",
+    "zod": "^3.24.1"
+  }
+}
