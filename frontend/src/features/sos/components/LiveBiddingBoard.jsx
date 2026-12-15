@@ -163,7 +163,7 @@ export default function LiveBiddingBoard({
             <Text size="xs">
               <b>Vehicle:</b> {activeSos.vehicle.year} {activeSos.vehicle.color} {activeSos.vehicle.make}{" "}
               {activeSos.vehicle.model} ({activeSos.vehicle.drivetrain}) • <b>Issue:</b>{" "}
-              {activeSos.issueType.replaceAll("_", " ")}
+              {(activeSos.issueTypes?.length ? activeSos.issueTypes : [activeSos.issueType]).map((i) => i.replaceAll("_", " ")).join(" + ")}
               {activeSos.issueDescription ? ` — "${activeSos.issueDescription}"` : ""}
             </Text>
             <Badge color="blue" variant="light">

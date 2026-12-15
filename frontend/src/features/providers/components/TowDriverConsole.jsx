@@ -311,7 +311,7 @@ export default function TowDriverConsole({
                     </Text>
                     <Group gap="xs" wrap="wrap">
                       <Badge color="red" variant="light">
-                        Issue: {job.issueType.replaceAll("_", " ")}
+                        Issues: {(job.issueTypes?.length ? job.issueTypes : [job.issueType]).map((i) => i.replaceAll("_", " ")).join(" + ")}
                       </Badge>
                       {job.hasFamilyWithKids && (
                         <Badge color="orange" variant="filled" leftSection={<IconUsers size={11} />}>

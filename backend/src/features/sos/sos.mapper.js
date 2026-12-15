@@ -15,6 +15,7 @@ export function mapSosToDto(doc, viewerLat = null, viewerLng = null) {
     motoristEmail: s.motoristEmail || "",
     vehicle: s.vehicle,
     issueType: s.issueType,
+    issueTypes: s.issueTypes?.length ? s.issueTypes : [s.issueType],
     issueDescription: s.issueDescription || "",
     pickup: s.pickup,
     dropoff: s.dropoff,

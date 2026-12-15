@@ -25,6 +25,7 @@ export const createSosSchema = z.object({
     "OTHER",
   ]),
   issueDescription: z.string().max(500).default(""),
+  issueTypes: z.array(z.string().max(60)).optional().default([]),
   pickup: z.object({
     lat: z.coerce.number().min(-90).max(90),
     lng: z.coerce.number().min(-180).max(180),

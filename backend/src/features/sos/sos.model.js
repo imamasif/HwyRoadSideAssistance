@@ -31,6 +31,7 @@ const sosRequestSchema = new mongoose.Schema(
       required: true,
     },
     issueDescription: { type: String, default: "" },
+    issueTypes: { type: [String], default: [] },
     pickup: {
       lat: { type: Number, required: true },
       lng: { type: Number, required: true },

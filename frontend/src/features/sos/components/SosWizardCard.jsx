@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   Alert,
+  Autocomplete,
   Badge,
   Button,
   Card,
@@ -8,6 +9,7 @@ import {
   Divider,
   Grid,
   Group,
+  Loader,
   NumberInput,
   Paper,
   Select,
@@ -31,6 +33,14 @@ import {
   IconUsers,
 } from "@tabler/icons-react";
 import { sosApi } from "../api/sosApi.js";
+import {
+  FALLBACK_MODELS_BY_MAKE,
+  POPULAR_MAKES,
+  VEHICLE_COLORS,
+  VEHICLE_YEARS,
+  fetchVehicleMakesOnline,
+  fetchVehicleModelsOnline,
+} from "../data/vehicleCatalog.js";
 
 const ISSUE_CHIPS = [
   { value: "ENGINE_FAILURE", label: "Engine Won't Start / Stalled" },
@@ -83,17 +93,22 @@ export default function SosWizardCard({
   // 'shop' = picked a registered mechanic card; 'custom' = typed a custom drop-off address
   const [dropoffMode, setDropoffMode] = useState("shop");
 
+  // Online NHTSA Makes & Models dropdown options (with instant offline defaults!)
+  const [makeOptions, setMakeOptions] = useState(POPULAR_MAKES);
+  const [modelOptions, setModelOptions] = useState(FALLBACK_MODELS_BY_MAKE.Honda || []);
+  const [loadingModels, setLoadingModels] = useState(false);
+
   const [form, setForm] = useState({
     motoristName: user?.fullName || "Sarah Patel",
     motoristPhone: user?.phone || "416-555-0192",
     motoristEmail: user?.email || "",
     make: "Honda",
     model: "CR-V Touring",
-    year: 2022,
+    year: "2022",
     color: "Pearl White",
     licensePlate: "CYTR-409",
     drivetrain: "AWD",
-    issueType: "ENGINE_FAILURE",
+    issueTypes: ["FLAT_TIRE"],
     issueDescription: "",
     pickupAddress: "Hwy 401 Westbound Shoulder near Exit 299 (Rockwood / Guelph)",
     dropoffMechanicCode: displayedMechanics[0]?.providerCode || "MECH-MRLB1",
@@ -102,6 +117,44 @@ export default function SosWizardCard({
     coverageProvider: "CAA",
     membershipId: "",
   });
+
+  // Load full online NHTSA car makes in the background on mount
+  useEffect(() => {
+    let alive = true;
+    fetchVehicleMakesOnline().then((makes) => {
+      if (alive && makes.length) setMakeOptions(makes);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Dynamically load online NHTSA models whenever Make or Year changes
+  useEffect(() => {
+    let alive = true;
+    const cleanMake = String(form.make || "").trim();
+    if (cleanMake.length < 2) {
+      setModelOptions([]);
+      return;
+    }
+    const fallbackKey = Object.keys(FALLBACK_MODELS_BY_MAKE).find(
+      (k) => k.toLowerCase() === cleanMake.toLowerCase()
+    );
+    if (fallbackKey) {
+      setModelOptions(FALLBACK_MODELS_BY_MAKE[fallbackKey]);
+    }
+    setLoadingModels(true);
+    fetchVehicleModelsOnline(cleanMake, form.year)
+      .then((models) => {
+        if (alive && models.length) setModelOptions(models);
+      })
+      .finally(() => {
+        if (alive) setLoadingModels(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [form.make, form.year]);
 
   useEffect(() => {
     if (selectedDropoffMechanic) {
@@ -163,6 +216,12 @@ export default function SosWizardCard({
       return;
     }
 
+    const chosenIssues = form.issueTypes.length ? form.issueTypes : ["OTHER"];
+    const primaryIssue = chosenIssues[0];
+    const issueLabels = chosenIssues
+      .map((code) => ISSUE_CHIPS.find((c) => c.value === code)?.label || code)
+      .join(" + ");
+
     setSubmitting(true);
     try {
       const dropoff =
@@ -182,26 +241,25 @@ export default function SosWizardCard({
               mechanicName: form.customDropoffAddress.trim(),
             };
 
-      const selectedIssueLabel =
-        ISSUE_CHIPS.find((c) => c.value === form.issueType)?.label || form.issueType;
       const fullDescription = form.issueDescription.trim()
         ? form.issueDescription.trim()
-        : `${selectedIssueLabel} — requesting immediate roadside tow assistance.`;
+        : `${issueLabels} — requesting immediate roadside tow assistance.`;
 
       const createdRes = await sosApi.create({
         motoristName: form.motoristName,
         motoristPhone: form.motoristPhone,
         motoristEmail: form.motoristEmail,
         vehicle: {
-          make: form.make,
-          model: form.model,
-          year: Number(form.year),
-          color: form.color,
+          make: form.make.trim() || "Other",
+          model: form.model.trim() || "Vehicle",
+          year: Number(form.year) || 2022,
+          color: form.color.trim() || "White",
           licensePlate: form.licensePlate,
           drivetrain: form.drivetrain,
-          notes: `${form.drivetrain} — ${selectedIssueLabel}`,
+          notes: `${form.drivetrain} — ${issueLabels}`,
         },
-        issueType: form.issueType,
+        issueType: primaryIssue,
+        issueTypes: chosenIssues,
         issueDescription: fullDescription,
         pickup: {
           lat: origin.lat,
@@ -220,7 +278,6 @@ export default function SosWizardCard({
         },
       });
 
-      // Immediately gather live bids from nearby / cell-GPS roaming tow trucks!
       let bids = [];
       try {
         const offerRes = await sosApi.requestNearbyOffers(createdRes.sos.sosCode);
@@ -256,7 +313,7 @@ export default function SosWizardCard({
                   Step 1: Request Roadside Help
                 </Text>
                 <Text size="xs" c="dimmed">
-                  Confirm your live GPS location, pick or type where to drop your car, tell us what happened, and get competing bids from nearby tow trucks.
+                  Confirm your live GPS location, pick or type where to drop your car, select all issues that happened, and get competing bids from nearby tow trucks.
                 </Text>
               </div>
             </Group>
@@ -308,7 +365,6 @@ export default function SosWizardCard({
                 </Badge>
               </Group>
 
-              {/* Option A: Clickable Nearest Mechanics (Mr. Lube, Canadian Tire, Costco, Midas, Local 24/7) */}
               <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="xs">
                 {displayedMechanics.slice(0, 6).map((m) => {
                   const isSelected = dropoffMode === "shop" && form.dropoffMechanicCode === m.providerCode;
@@ -385,7 +441,6 @@ export default function SosWizardCard({
 
               <Divider label="OR TYPE ANY CUSTOM DROP-OFF LOCATION (HOME / DEALERSHIP / MECHANIC)" labelPosition="center" />
 
-              {/* Option B: Always-Visible Custom Address Input */}
               <TextInput
                 leftSection={<IconMapPin size={16} color="#2b8a3e" />}
                 placeholder="Type any drop-off address, dealership, or mechanic (e.g., 120 Main St, Oakville or Home Driveway)"
@@ -411,17 +466,22 @@ export default function SosWizardCard({
             </Stack>
           </Paper>
 
-          {/* 1C. WHAT ISSUE HAPPENED? — BOTH QUICK-SELECT OPTIONS & FREE-TEXT DESCRIPTION! */}
+          {/* 1C. WHAT ISSUE HAPPENED? — MULTI-SELECT CHIPS + FREE-TEXT DESCRIPTION! */}
           <Paper p="sm" radius="md" withBorder>
             <Stack gap="sm">
-              <Text size="xs" fw={800} c="red.8">
-                1C. WHAT HAPPENED TO YOUR VEHICLE? (CHOOSE AN OPTION AND/OR DESCRIBE BELOW)
-              </Text>
+              <Group justify="space-between" wrap="wrap" gap="xs">
+                <Text size="xs" fw={800} c="red.8">
+                  1C. WHAT HAPPENED TO YOUR VEHICLE? (SELECT ONE OR MULTIPLE + DESCRIBE BELOW)
+                </Text>
+                <Badge color="red" variant="light">
+                  {form.issueTypes.length} Selected
+                </Badge>
+              </Group>
 
               <Chip.Group
-                multiple={false}
-                value={form.issueType}
-                onChange={(val) => setForm((prev) => ({ ...prev, issueType: val || "OTHER" }))}
+                multiple
+                value={form.issueTypes}
+                onChange={(vals) => setForm((prev) => ({ ...prev, issueTypes: vals }))}
               >
                 <Group gap="xs" wrap="wrap">
                   {ISSUE_CHIPS.map((item) => (
@@ -433,8 +493,8 @@ export default function SosWizardCard({
               </Chip.Group>
 
               <Textarea
-                label="Describe What Happened (So the Tow Company Brings the Right Equipment — Flatbed, Winch, Booster, Tire Tools)"
-                placeholder="Example: Front-right tire blew out on Hwy 401 and spare is flat; AWD SUV needs flatbed. Or type any custom issue here..."
+                label="Describe What Happened (Optional / Custom Issue — Helps Tow Company Bring Flatbed, Winch, Booster, or Tire Tools)"
+                placeholder="Example: Slid into snow ditch AND front-right tire blew out; AWD SUV needs flatbed + winch. Or type any custom issue..."
                 minRows={2}
                 value={form.issueDescription}
                 onChange={(e) => setForm({ ...form, issueDescription: e.target.value })}
@@ -442,12 +502,17 @@ export default function SosWizardCard({
             </Stack>
           </Paper>
 
-          {/* 1D. DRIVER, VEHICLE & FAMILY/WINTER SAFETY DETAILS */}
+          {/* 1D. DRIVER, VEHICLE (ONLINE NHTSA DROPDOWNS + CUSTOM TYPING!) & SAFETY DETAILS */}
           <Paper p="sm" radius="md" withBorder bg="gray.0">
             <Stack gap="sm">
-              <Text size="xs" fw={800} c="dark">
-                1D. YOUR CONTACT, VEHICLE & SAFETY DETAILS
-              </Text>
+              <Group justify="space-between" wrap="wrap" gap="xs">
+                <Text size="xs" fw={800} c="dark">
+                  1D. YOUR CONTACT, VEHICLE (PICK FROM LIVE DROPDOWNS OR TYPE CUSTOM) & SAFETY DETAILS
+                </Text>
+                <Badge size="xs" color="blue" variant="light">
+                  NHTSA Online Make/Model Catalog
+                </Badge>
+              </Group>
 
               <Grid gutter="xs">
                 <Grid.Col span={{ base: 12, sm: 6 }}>
@@ -467,36 +532,46 @@ export default function SosWizardCard({
                   />
                 </Grid.Col>
                 <Grid.Col span={{ base: 6, sm: 3 }}>
-                  <TextInput
+                  <Autocomplete
                     label="Car Make"
+                    placeholder="Pick or type Make (Honda, Toyota...)"
                     required
+                    data={makeOptions}
                     value={form.make}
-                    onChange={(e) => setForm({ ...form, make: e.target.value })}
+                    onChange={(val) => setForm({ ...form, make: val })}
+                    maxDropdownHeight={240}
                   />
                 </Grid.Col>
                 <Grid.Col span={{ base: 6, sm: 3 }}>
-                  <TextInput
+                  <Autocomplete
                     label="Car Model"
+                    placeholder="Pick or type Model (CR-V, RAV4...)"
                     required
+                    data={modelOptions}
                     value={form.model}
-                    onChange={(e) => setForm({ ...form, model: e.target.value })}
+                    onChange={(val) => setForm({ ...form, model: val })}
+                    rightSection={loadingModels ? <Loader size={14} /> : null}
+                    maxDropdownHeight={240}
                   />
                 </Grid.Col>
                 <Grid.Col span={{ base: 4, sm: 2 }}>
-                  <NumberInput
+                  <Select
                     label="Year"
-                    min={1970}
-                    max={2028}
-                    value={form.year}
-                    onChange={(val) => setForm({ ...form, year: Number(val) || 2022 })}
+                    searchable
+                    data={VEHICLE_YEARS}
+                    value={String(form.year)}
+                    onChange={(val) => setForm({ ...form, year: val || "2022" })}
                   />
                 </Grid.Col>
                 <Grid.Col span={{ base: 4, sm: 2 }}>
-                  <TextInput
+                  <Autocomplete
                     label="Color"
+                    placeholder="Pick or type color"
                     required
+                    data={VEHICLE_COLORS}
                     value={form.color}
-                    onChange={(e) => setForm({ ...form, color: e.target.value })}
+                    onChange={(val) => setForm({ ...form, color: val })}
+                    maxDropdownHeight={240}
                   />
                 </Grid.Col>
                 <Grid.Col span={{ base: 4, sm: 2 }}>
