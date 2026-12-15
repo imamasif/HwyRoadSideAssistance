@@ -62,6 +62,9 @@ export default function App() {
   const [reviewOpened, { open: openReview, close: closeReview }] = useDisclosure(false);
 
   const [activeTab, setActiveTab] = useState("sos");
+  // Strict sequential rescue wizard: 0 = Step 1 (Request Help), 1 = Step 2 (Choose Tow Offer), 2 = Step 3 (Live Tracking & Timer)
+  const [wizardStep, setWizardStep] = useState(0);
+
   const [origin, setOrigin] = useState(DEFAULT_ORIGIN);
   const [gpsStatus, setGpsStatus] = useState("detecting"); // detecting | live | demo
   const [radiusKm, setRadiusKm] = useState(100);
@@ -79,7 +82,7 @@ export default function App() {
   const [activeSos, setActiveSos] = useState(null);
   const [bids, setBids] = useState([]);
   const [selectedDropoffMechanic, setSelectedDropoffMechanic] = useState(null);
-  const bidsBoardRef = useRef(null);
+  const stepPanelRef = useRef(null);
 
   const loadDirectoryAndSafety = useCallback(async () => {
     try {
@@ -115,10 +118,9 @@ export default function App() {
         const res = await sosApi.list({ status: "ALL" });
         const list = res.requests || [];
         setSosList(list);
-        const chosenCode = preferredCode || activeSosCode || list[0]?.sosCode || "";
+        const chosenCode = preferredCode || activeSosCode;
         if (chosenCode) {
-          setActiveSosCode(chosenCode);
-          const found = list.find((s) => s.sosCode === chosenCode) || list[0];
+          const found = list.find((s) => s.sosCode === chosenCode);
           if (found) {
             setActiveSos(found);
             const bidRes = await sosApi.listBids(found.sosCode);
@@ -134,7 +136,7 @@ export default function App() {
     [activeSosCode]
   );
 
-  // AUTO-TRACK LIVE USER GPS ON APP OPEN!
+  // AUTO-TRACK LIVE USER GPS ON APP OPEN
   useEffect(() => {
     if (!navigator.geolocation) {
       setGpsStatus("demo");
@@ -161,10 +163,10 @@ export default function App() {
   }, [loadDirectoryAndSafety]);
 
   useEffect(() => {
-    loadSosRequests();
+    loadSosRequests(null, true);
   }, []);
 
-  // Poll live SOS / bid lock / driver dispatch status every 6 seconds so both Motorist & Tow Driver stay synced live!
+  // Poll every 6s so Motorist & Tow Driver Dispatch Console stay synchronized live
   useEffect(() => {
     const id = setInterval(() => {
       loadSosRequests(activeSosCode || null, true);
@@ -172,7 +174,14 @@ export default function App() {
     return () => clearInterval(id);
   }, [activeSosCode, loadSosRequests]);
 
-  async function handleSelectSosCode(code) {
+  async function handleSelectExistingSos(code) {
+    if (!code) {
+      setActiveSosCode("");
+      setActiveSos(null);
+      setBids([]);
+      setWizardStep(0);
+      return;
+    }
     setActiveSosCode(code);
     try {
       const [sosRes, bidRes] = await Promise.all([sosApi.getByCode(code), sosApi.listBids(code)]);
@@ -181,6 +190,8 @@ export default function App() {
       if (sosRes.sos?.pickup?.lat && sosRes.sos?.pickup?.lng) {
         setOrigin({ lat: sosRes.sos.pickup.lat, lng: sosRes.sos.pickup.lng });
       }
+      // Jump straight to the exact sequential step for this SOS
+      setWizardStep(sosRes.sos?.lockedBid?.bidCode ? 2 : 1);
     } catch (err) {
       notifications.show({ title: "Could not load SOS", message: err.message, color: "red" });
     }
@@ -229,16 +240,8 @@ export default function App() {
     (s) => s.lockedBid?.providerCode && s.status !== "COMPLETED" && s.status !== "CANCELLED"
   );
 
-  // Determine current guided step (0 = GPS tracked, 1 = destination chosen, 2 = bids ready, 3 = locked green & timer running)
-  const guidedStep = activeSos?.lockedBid?.bidCode
-    ? activeSos.status === "COMPLETED"
-      ? 4
-      : 3
-    : bids.length > 0
-      ? 2
-      : selectedDropoffMechanic
-        ? 1
-        : 0;
+  // Only show live SOS pins/routes on map when on Step 2 or Step 3 (or if an SOS is active)
+  const mapActiveSos = wizardStep > 0 ? activeSos : null;
 
   return (
     <AppShell
@@ -267,7 +270,7 @@ export default function App() {
                 </Badge>
               </Group>
               <Text size="xs" c="gray.4" visibleFrom="sm">
-                Live GPS • Nearest Mr. Lube / Canadian Tire / Mechanics • Competing Tow Bids • Green Lock & Timer
+                Step 1: Location & Drop-off → Step 2: Compare Tow Bids → Step 3: Green Lock & Live Arrival Timer
               </Text>
             </div>
           </Group>
@@ -346,8 +349,8 @@ export default function App() {
 
             <NavLink
               active={activeTab === "sos"}
-              label="SOS, Bids & Live Tow Timer"
-              description="Pick shop, lock bid green & track"
+              label="Request Roadside Help"
+              description="Step 1 → 2 → 3 Guided Flow"
               leftSection={<IconAlertTriangle size={18} color="#e03131" />}
               onClick={() => {
                 setActiveTab("sos");
@@ -451,50 +454,6 @@ export default function App() {
       {/* Main Content */}
       <AppShell.Main>
         <Stack gap="md" maw={1380} mx="auto">
-          {/* Guided 4-Step Flow Header */}
-          {activeTab === "sos" && (
-            <Paper p="sm" radius="md" withBorder bg="white">
-              <Stepper active={guidedStep} color="green" size="xs" allowNextStepsSelect={false}>
-                <Stepper.Step
-                  label="1. Live GPS Tracked"
-                  description={gpsStatus === "live" ? "Your live location" : "Hwy 401 / Tap map"}
-                />
-                <Stepper.Step
-                  label="2. Pick Maintenance Shop"
-                  description="Mr. Lube, Canadian Tire, etc."
-                />
-                <Stepper.Step
-                  label="3. Compare & Lock Bid"
-                  description="Turns GREEN when committed"
-                />
-                <Stepper.Step
-                  label="4. Timer & Tow Notified"
-                  description="Live countdown & map"
-                />
-              </Stepper>
-            </Paper>
-          )}
-
-          {/* Helpful hint if user's live GPS is > 200 km outside Ontario demo corridor */}
-          {activeTab !== "driver" && nearbyProviders.length === 0 && (
-            <Alert color="blue" title="Your Live GPS is Outside Our Seeded Demo Corridor">
-              <Group justify="space-between" wrap="wrap" gap="xs">
-                <Text size="xs">
-                  No shops are registered within {radiusKm} km of ({origin.lat.toFixed(3)}, {origin.lng.toFixed(3)}) yet.
-                  You can add a local mechanic/tow truck, expand to 200 km, or jump to our Ontario Hwy 401 live corridor (Mr. Lube, Canadian Tire, Costco, Midas + Roaming Tows).
-                </Text>
-                <Group gap="xs">
-                  <Button size="xs" color="blue" onClick={() => setOrigin(DEFAULT_ORIGIN)}>
-                    Load Hwy 401 Live Corridor
-                  </Button>
-                  <Button size="xs" variant="light" color="teal" onClick={openAddProvider}>
-                    Add Local Shop Here
-                  </Button>
-                </Group>
-              </Group>
-            </Alert>
-          )}
-
           {/* Interactive Google Map Always Visible on SOS, Providers & Safety Views */}
           {activeTab !== "driver" && (
             <Card shadow="sm" padding="md" radius="md" withBorder>
@@ -504,9 +463,10 @@ export default function App() {
                     <Select
                       size="xs"
                       w={290}
-                      placeholder="Select Active SOS Request"
-                      value={activeSosCode}
-                      onChange={(val) => val && handleSelectSosCode(val)}
+                      clearable
+                      placeholder="Resume an Active / Existing SOS..."
+                      value={activeSosCode || null}
+                      onChange={(val) => handleSelectExistingSos(val || "")}
                       data={sosList.map((s) => ({
                         value: s.sosCode,
                         label: `${s.sosCode} (${s.status.replaceAll("_", " ")}) — ${s.vehicle.make} ${s.vehicle.model}`,
@@ -514,7 +474,7 @@ export default function App() {
                     />
                     <Switch
                       size="xs"
-                      label="Show Shelters/Motels on Map"
+                      label="Show Shelters/Motels"
                       checked={showSafetyPins}
                       onChange={(e) => setShowSafetyPins(e.currentTarget.checked)}
                     />
@@ -537,7 +497,7 @@ export default function App() {
                   radiusKm={radiusKm}
                   providers={nearbyProviders}
                   safetyResources={safetyData?.resources || []}
-                  activeSos={activeSos}
+                  activeSos={mapActiveSos}
                   showSafetyPins={showSafetyPins}
                   onPickOrigin={(coords) => {
                     setOrigin(coords);
@@ -545,9 +505,10 @@ export default function App() {
                   }}
                   onSelectDropoffMechanic={(mech) => {
                     setSelectedDropoffMechanic(mech);
+                    setWizardStep(0);
                     notifications.show({
-                      title: "Maintenance Destination Selected",
-                      message: `${mech.businessName} selected as your tow drop-off.`,
+                      title: "Drop-Off Destination Selected",
+                      message: `${mech.businessName} selected in Step 1.`,
                       color: "green",
                     });
                   }}
@@ -556,57 +517,134 @@ export default function App() {
             </Card>
           )}
 
-          {/* TAB 1: SOS, LIVE BIDDING (GREEN ON LOCK) & COUNTDOWN TRACKING */}
-          {activeTab === "sos" && (
-            <Stack gap="md">
-              {/* Live Countdown Timer + Green Committed Tracker appears automatically when Tow Truck is Locked! */}
-              <LiveTrackingCard
-                activeSos={activeSos}
-                onTrackingUpdated={(updated) => {
-                  setActiveSos(updated);
-                  setSosList((prev) => prev.map((s) => (s.sosCode === updated.sosCode ? updated : s)));
-                }}
-                onOpenPayment={openPayment}
-                onOpenReview={openReview}
-              />
+          {/* Helpful hint if user's live GPS is > 200 km outside Ontario demo corridor */}
+          {activeTab !== "driver" && nearbyProviders.length === 0 && (
+            <Alert color="blue" title="Your Live GPS is Outside Our Seeded Demo Corridor">
+              <Group justify="space-between" wrap="wrap" gap="xs">
+                <Text size="xs">
+                  No shops are registered within {radiusKm} km of ({origin.lat.toFixed(3)}, {origin.lng.toFixed(3)}) yet.
+                  You can still type any custom drop-off address below, add a local shop, or switch to our Hwy 401 live corridor (Mr. Lube, Canadian Tire, Costco, Midas + Roaming Tows).
+                </Text>
+                <Group gap="xs">
+                  <Button size="xs" color="blue" onClick={() => setOrigin(DEFAULT_ORIGIN)}>
+                    Load Hwy 401 Corridor
+                  </Button>
+                  <Button size="xs" variant="light" color="teal" onClick={openAddProvider}>
+                    Add Local Shop Here
+                  </Button>
+                </Group>
+              </Group>
+            </Alert>
+          )}
 
-              {/* Live Competing Bids Board — Winning Bid turns BRIGHT GREEN with Countdown Timer! */}
-              <div ref={bidsBoardRef}>
+          {/* TAB 1: STRICT SEQUENTIAL 3-STEP RESCUE FLOW (STEP 1 -> STEP 2 -> STEP 3) */}
+          {activeTab === "sos" && (
+            <Stack gap="md" ref={stepPanelRef}>
+              <Paper p="md" radius="md" withBorder bg="white">
+                <Stepper
+                  active={wizardStep}
+                  onStepClick={(stepIndex) => {
+                    if (stepIndex === 0) setWizardStep(0);
+                    if (stepIndex === 1 && activeSos) setWizardStep(1);
+                    if (stepIndex === 2 && activeSos?.lockedBid?.bidCode) setWizardStep(2);
+                  }}
+                  color="green"
+                  size="sm"
+                >
+                  <Stepper.Step
+                    label="Step 1: Request Help"
+                    description="GPS, Drop-off & Issue"
+                  />
+                  <Stepper.Step
+                    label="Step 2: Choose Tow Offer"
+                    description={
+                      activeSos
+                        ? activeSos.lockedBid?.bidCode
+                          ? "Winner Locked (Green)"
+                          : `${bids.length} Live Bids Ready`
+                        : "Compare nearby tow bids"
+                    }
+                    allowStepSelect={Boolean(activeSos)}
+                  />
+                  <Stepper.Step
+                    label="Step 3: Live Tracking & Timer"
+                    description={
+                      activeSos?.lockedBid?.bidCode
+                        ? "Countdown & Distance Live"
+                        : "Starts when bid locked"
+                    }
+                    allowStepSelect={Boolean(activeSos?.lockedBid?.bidCode)}
+                  />
+                </Stepper>
+              </Paper>
+
+              {/* STEP 1 PANEL */}
+              {wizardStep === 0 && (
+                <SosWizardCard
+                  origin={origin}
+                  gpsStatus={gpsStatus}
+                  radiusKm={radiusKm}
+                  mechanics={mechanics}
+                  allMechanics={allMechanics}
+                  user={user}
+                  selectedDropoffMechanic={selectedDropoffMechanic}
+                  weatherCondition={weatherCondition}
+                  hasFamilyWithKids={hasFamilyWithKids}
+                  onDetectGps={handleDetectBrowserGps}
+                  onSelectDropoffMechanic={(mech) => setSelectedDropoffMechanic(mech)}
+                  onWeatherChange={setWeatherCondition}
+                  onFamilyChange={setHasFamilyWithKids}
+                  onSosCreated={(created, initialBids = []) => {
+                    setActiveSos(created);
+                    setActiveSosCode(created.sosCode);
+                    setBids(initialBids);
+                    setWizardStep(1); // Automatically advance Step 1 -> Step 2!
+                    loadSosRequests(created.sosCode, true);
+                    setTimeout(() => {
+                      stepPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }, 120);
+                  }}
+                />
+              )}
+
+              {/* STEP 2 PANEL */}
+              {wizardStep === 1 && (
                 <LiveBiddingBoard
                   activeSos={activeSos}
                   bids={bids}
+                  onBackToStep1={() => setWizardStep(0)}
+                  onGoToTracking={() => setWizardStep(2)}
                   onBidLocked={(lockedSos) => {
                     setActiveSos(lockedSos);
-                    loadSosRequests(lockedSos.sosCode);
+                    setWizardStep(2); // Automatically advance Step 2 -> Step 3 (Green Timer & Live Map)!
+                    loadSosRequests(lockedSos.sosCode, true);
+                    setTimeout(() => {
+                      stepPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }, 120);
                   }}
-                  onRefresh={() => activeSosCode && handleSelectSosCode(activeSosCode)}
+                  onRefresh={() => activeSosCode && loadSosRequests(activeSosCode)}
                 />
-              </div>
+              )}
 
-              {/* Pick Destination (Mr. Lube / Canadian Tire / Costco / Local) & Request Competing Tow Offers */}
-              <SosWizardCard
-                origin={origin}
-                gpsStatus={gpsStatus}
-                radiusKm={radiusKm}
-                mechanics={mechanics}
-                allMechanics={allMechanics}
-                user={user}
-                selectedDropoffMechanic={selectedDropoffMechanic}
-                weatherCondition={weatherCondition}
-                hasFamilyWithKids={hasFamilyWithKids}
-                onSelectDropoffMechanic={(mech) => setSelectedDropoffMechanic(mech)}
-                onWeatherChange={setWeatherCondition}
-                onFamilyChange={setHasFamilyWithKids}
-                onSosCreated={(created, initialBids = []) => {
-                  setActiveSos(created);
-                  setActiveSosCode(created.sosCode);
-                  setBids(initialBids);
-                  loadSosRequests(created.sosCode);
-                  setTimeout(() => {
-                    bidsBoardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-                  }, 150);
-                }}
-              />
+              {/* STEP 3 PANEL */}
+              {wizardStep === 2 && (
+                <LiveTrackingCard
+                  activeSos={activeSos}
+                  onViewBids={() => setWizardStep(1)}
+                  onStartNewRequest={() => {
+                    setActiveSosCode("");
+                    setActiveSos(null);
+                    setBids([]);
+                    setWizardStep(0);
+                  }}
+                  onTrackingUpdated={(updated) => {
+                    setActiveSos(updated);
+                    setSosList((prev) => prev.map((s) => (s.sosCode === updated.sosCode ? updated : s)));
+                  }}
+                  onOpenPayment={openPayment}
+                  onOpenReview={openReview}
+                />
+              )}
             </Stack>
           )}
 
@@ -620,9 +658,10 @@ export default function App() {
               onSelectDropoffMechanic={(mech) => {
                 setSelectedDropoffMechanic(mech);
                 setActiveTab("sos");
+                setWizardStep(0);
                 notifications.show({
                   title: "Drop-Off Destination Selected!",
-                  message: `${mech.businessName} is pre-selected — click Request Tow Offers to get bids!`,
+                  message: `${mech.businessName} is ready in Step 1 — choose your issue and click Request Help!`,
                   color: "green",
                 });
               }}
@@ -643,6 +682,7 @@ export default function App() {
               onBidSubmitted={(sosCode) => {
                 loadSosRequests(sosCode);
                 setActiveTab("sos");
+                setWizardStep(1);
               }}
               onDispatchUpdated={(sosCode) => loadSosRequests(sosCode)}
               onGpsUpdated={() => loadDirectoryAndSafety()}
@@ -663,14 +703,14 @@ export default function App() {
         opened={paymentOpened}
         onClose={closePayment}
         activeSos={activeSos}
-        onPaid={() => activeSosCode && handleSelectSosCode(activeSosCode)}
+        onPaid={() => activeSosCode && loadSosRequests(activeSosCode)}
       />
       <RescueFeedbackModal
         opened={reviewOpened}
         onClose={closeReview}
         activeSos={activeSos}
         onSubmitted={() => {
-          if (activeSosCode) handleSelectSosCode(activeSosCode);
+          if (activeSosCode) loadSosRequests(activeSosCode);
           loadDirectoryAndSafety();
         }}
       />

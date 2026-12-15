@@ -13,6 +13,8 @@ import {
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import {
+  IconArrowLeft,
+  IconArrowRight,
   IconBellRinging,
   IconCheck,
   IconClock,
@@ -34,12 +36,18 @@ function formatMmSs(totalSec) {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
-export default function LiveBiddingBoard({ activeSos, bids = [], onBidLocked, onRefresh }) {
+export default function LiveBiddingBoard({
+  activeSos,
+  bids = [],
+  onBidLocked,
+  onRefresh,
+  onBackToStep1,
+  onGoToTracking,
+}) {
   const [lockingBidCode, setLockingBidCode] = useState(null);
   const [requestingOffers, setRequestingOffers] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
 
-  // Live second-by-second countdown for committed winning bid right inside the green card!
   useEffect(() => {
     const targetIso =
       activeSos?.liveTracking?.estimatedArrivalAt || activeSos?.lockedBid?.estimatedArrivalAt;
@@ -62,9 +70,17 @@ export default function LiveBiddingBoard({ activeSos, bids = [], onBidLocked, on
 
   if (!activeSos) {
     return (
-      <Alert color="blue" title="Ready for Tow Offers">
-        Choose your maintenance destination below (Mr. Lube, Canadian Tire, Costco, or local mechanic) and click{" "}
-        <b>Request Tow Offers</b> to receive competing bids from nearby tow trucks.
+      <Alert color="blue" title="Start at Step 1 First">
+        <Group justify="space-between" wrap="wrap">
+          <Text size="sm">
+            Submit your location, destination, and vehicle issue in Step 1 to receive live tow truck offers.
+          </Text>
+          {onBackToStep1 && (
+            <Button size="xs" onClick={onBackToStep1} leftSection={<IconArrowLeft size={14} />}>
+              Go to Step 1
+            </Button>
+          )}
+        </Group>
       </Alert>
     );
   }
@@ -78,8 +94,8 @@ export default function LiveBiddingBoard({ activeSos, bids = [], onBidLocked, on
     try {
       const res = await sosApi.commitBid(bid.bidCode);
       notifications.show({
-        title: "Tow Truck Locked (GREEN) & Dispatch Notified!",
-        message: `${bid.providerName} has been notified they won your bid! Arrival countdown timer (${bid.etaMinutes}:00) is now running live.`,
+        title: "Tow Truck Committed (GREEN) & Timer Started!",
+        message: `${bid.providerName} has been notified they won your bid. Switching to live arrival countdown & map tracking!`,
         color: "green",
       });
       if (onBidLocked) onBidLocked(res.sos);
@@ -103,36 +119,34 @@ export default function LiveBiddingBoard({ activeSos, bids = [], onBidLocked, on
   }
 
   return (
-    <Card shadow="sm" padding="md" radius="md" withBorder>
-      <Stack gap="sm">
-        <Group justify="space-between" wrap="wrap">
+    <Card shadow="sm" padding="lg" radius="md" withBorder>
+      <Stack gap="md">
+        <Group justify="space-between" wrap="wrap" gap="xs">
           <Group gap="xs">
-            <IconGavel size={22} color={isLocked ? "#2b8a3e" : "#1971c2"} />
+            <IconGavel size={24} color={isLocked ? "#2b8a3e" : "#1971c2"} />
             <div>
-              <Text fw={800} size="md">
-                Step 3: Compare Tow Truck Bids & Commit Winner ({activeSos.sosCode})
+              <Text fw={900} size="lg">
+                Step 2: Choose a Tow Truck Offer ({activeSos.sosCode})
               </Text>
               <Text size="xs" c="dimmed">
-                {activeSos.vehicle.year} {activeSos.vehicle.color} {activeSos.vehicle.make}{" "}
-                {activeSos.vehicle.model} ({activeSos.vehicle.drivetrain}) • Tow Route:{" "}
-                <b>{activeSos.towDistanceKm} km</b> → {activeSos.dropoff.mechanicName || activeSos.dropoff.address}
+                Compare nearby tow truck prices & arrival times, then click <b>Choose & Lock</b> — your winner turns{" "}
+                <b>GREEN</b>, notifies the driver, and starts the live arrival countdown!
               </Text>
             </div>
           </Group>
 
-          <Group gap="xs">
+          <Group gap="xs" wrap="wrap">
+            {onBackToStep1 && (
+              <Button size="xs" variant="default" leftSection={<IconArrowLeft size={14} />} onClick={onBackToStep1}>
+                New Request
+              </Button>
+            )}
             <Badge color={isLocked ? "green" : "orange"} size="lg" variant={isLocked ? "filled" : "light"}>
-              {isLocked ? `✅ COMMITTED & LOCKED` : `${bids.length} COMPETING BIDS`}
+              {isLocked ? `✅ COMMITTED & LOCKED` : `${bids.length} LIVE OFFERS`}
             </Badge>
-            {!isLocked && bids.length < 3 && (
-              <Button
-                size="xs"
-                variant="light"
-                color="blue"
-                loading={requestingOffers}
-                onClick={handleRequestMoreOffers}
-              >
-                Get Nearby Offers
+            {isLocked && onGoToTracking && (
+              <Button size="xs" color="green" rightSection={<IconArrowRight size={14} />} onClick={onGoToTracking}>
+                Live Map & Timer
               </Button>
             )}
             {onRefresh && (
@@ -143,12 +157,27 @@ export default function LiveBiddingBoard({ activeSos, bids = [], onBidLocked, on
           </Group>
         </Group>
 
+        {/* Clear Summary of What Tow Companies Are Bidding On */}
+        <Paper p="sm" radius="md" withBorder bg="blue.0">
+          <Group justify="space-between" wrap="wrap" gap="xs">
+            <Text size="xs">
+              <b>Vehicle:</b> {activeSos.vehicle.year} {activeSos.vehicle.color} {activeSos.vehicle.make}{" "}
+              {activeSos.vehicle.model} ({activeSos.vehicle.drivetrain}) • <b>Issue:</b>{" "}
+              {activeSos.issueType.replaceAll("_", " ")}
+              {activeSos.issueDescription ? ` — "${activeSos.issueDescription}"` : ""}
+            </Text>
+            <Badge color="blue" variant="light">
+              Route: {activeSos.towDistanceKm} km → {activeSos.dropoff.mechanicName || activeSos.dropoff.address}
+            </Badge>
+          </Group>
+        </Paper>
+
         {bids.length === 0 ? (
-          <Alert color="yellow" title="Waiting for Nearby Tow Truck Bids">
+          <Alert color="yellow" title="Waiting for Nearby Tow Truck Offers">
             <Group justify="space-between" wrap="wrap" gap="xs">
               <Text size="sm">
                 Click <b>Get Nearby Offers</b> to pull live bids from running tow trucks in range, or submit a manual bid in{" "}
-                <b>Tow Driver Console</b>.
+                <b>Tow Driver Dispatch Console</b>.
               </Text>
               <Button size="xs" color="blue" loading={requestingOffers} onClick={handleRequestMoreOffers}>
                 Get Nearby Tow Offers Now
@@ -179,7 +208,6 @@ export default function LiveBiddingBoard({ activeSos, bids = [], onBidLocked, on
                     boxShadow: isWinner ? "0 8px 24px rgba(43, 138, 62, 0.25)" : undefined,
                   }}
                 >
-                  {/* BRIGHT GREEN HEADER STRIP WHEN COMMITTED & LOCKED */}
                   {isWinner && (
                     <div
                       style={{
@@ -220,7 +248,7 @@ export default function LiveBiddingBoard({ activeSos, bids = [], onBidLocked, on
                             ${bid.bidPrice.toFixed(0)}
                           </Text>
                           <Text size="xs" c="dimmed">
-                            CAD locked bid
+                            CAD flat bid
                           </Text>
                         </div>
                       </Group>
@@ -309,7 +337,7 @@ export default function LiveBiddingBoard({ activeSos, bids = [], onBidLocked, on
                         style={{ flex: 1 }}
                       >
                         {isWinner
-                          ? "Locked (Green) — Timer Active"
+                          ? "Committed (Green) — Track Live"
                           : isLocked
                             ? "Not Selected"
                             : "Choose & Lock This Tow"}
