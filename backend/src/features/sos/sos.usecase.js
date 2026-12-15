@@ -32,8 +32,10 @@ export const sosUseCase = {
     return buildSosDetailResponse(mapSosToDto(created));
   },
 
-  async listSos({ status, lat, lng, radiusKm }) {
-    const filter = status && status !== "ALL" ? { status } : {};
+  async listSos({ status, providerCode, lat, lng, radiusKm }) {
+    const filter = {};
+    if (status && status !== "ALL") filter.status = status;
+    if (providerCode) filter["lockedBid.providerCode"] = providerCode;
     const docs = await sosRepository.findAll(filter);
     const hasCoords = typeof lat === "number" && typeof lng === "number";
 
@@ -43,6 +45,23 @@ export const sosUseCase = {
       items.sort((a, b) => a.distanceFromViewerKm - b.distanceFromViewerKm);
     }
     return buildSosListResponse(items);
+  },
+
+  async acknowledgeDispatch(sosCode) {
+    const doc = await sosRepository.findByCode(sosCode);
+    if (!doc) throw new NotFoundError(`SOS request ${sosCode} not found`);
+    if (!doc.lockedBid?.bidCode) {
+      throw new AppError("No tow truck has been locked for this SOS yet.", 400);
+    }
+    const updated = await sosRepository.updateByCode(sosCode, {
+      "lockedBid.driverAcknowledged": true,
+      "lockedBid.driverAcknowledgedAt": new Date(),
+    });
+    return {
+      success: true,
+      message: `${updated.lockedBid.providerName} confirmed dispatch and is on the way!`,
+      sos: mapSosToDto(updated),
+    };
   },
 
   async getByCode(sosCode) {
@@ -114,6 +133,10 @@ export const sosUseCase = {
         progressPct: nextStatus === "ARRIVED_AT_VEHICLE" || nextStatus === "COMPLETED" ? 100 : progressPct,
         distanceRemainingKm: nextStatus === "COMPLETED" ? 0 : remainingKm,
         etaMinutes: nextStatus === "ARRIVED_AT_VEHICLE" || nextStatus === "COMPLETED" ? 0 : etaMinutes,
+        estimatedArrivalAt:
+          nextStatus === "ARRIVED_AT_VEHICLE" || nextStatus === "COMPLETED"
+            ? new Date()
+            : new Date(Date.now() + etaMinutes * 60000),
         estimatedArrivalClock: formatArrivalClock(
           nextStatus === "ARRIVED_AT_VEHICLE" || nextStatus === "COMPLETED" ? 0 : etaMinutes
         ),
@@ -175,6 +198,7 @@ export const sosUseCase = {
           progressPct: Math.round(Math.min(0.25, stepFraction) * 100),
           distanceRemainingKm: remKm,
           etaMinutes: etaMins,
+          estimatedArrivalAt: new Date(Date.now() + etaMins * 60000),
           estimatedArrivalClock: formatArrivalClock(etaMins),
           locationSource: "CELL_GPS_LIVE",
           lastUpdatedAt: new Date(),
@@ -229,6 +253,7 @@ export const sosUseCase = {
         progressPct: Math.min(100, Math.round(nextFraction * 100)),
         distanceRemainingKm: remKm,
         etaMinutes: etaMins,
+        estimatedArrivalAt: new Date(Date.now() + etaMins * 60000),
         estimatedArrivalClock: formatArrivalClock(etaMins),
         locationSource: "CELL_GPS_LIVE",
         lastUpdatedAt: new Date(),

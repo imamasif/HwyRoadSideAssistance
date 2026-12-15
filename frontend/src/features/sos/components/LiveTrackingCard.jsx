@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  Alert,
   Badge,
   Button,
   Card,
@@ -15,6 +16,7 @@ import {
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import {
+  IconBellRinging,
   IconCheck,
   IconClock,
   IconCreditCard,
@@ -42,6 +44,17 @@ function phaseToStepIndex(phase) {
   }
 }
 
+function formatCountdown(totalSec) {
+  const s = Math.max(0, Math.floor(totalSec));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const secs = s % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
 export default function LiveTrackingCard({
   activeSos,
   onTrackingUpdated,
@@ -50,13 +63,35 @@ export default function LiveTrackingCard({
 }) {
   const [autoSimulate, setAutoSimulate] = useState(false);
   const [stepping, setStepping] = useState(false);
+  const [secondsRemaining, setSecondsRemaining] = useState(0);
 
   const tr = activeSos?.liveTracking;
   const locked = activeSos?.lockedBid;
+  const isCompleted = tr?.phase === "COMPLETED";
+  const isArrived = tr?.phase === "ARRIVED_AT_VEHICLE";
 
-  // Live Uber-style automatic polling/advancement when toggle is ON
+  // REAL SECOND-BY-SECOND LIVE COUNTDOWN TIMER STARTED AUTOMATICALLY WHEN BID IS LOCKED!
   useEffect(() => {
-    if (!autoSimulate || !activeSos?.sosCode || !locked?.bidCode || tr?.phase === "COMPLETED") {
+    const targetIso = tr?.estimatedArrivalAt || locked?.estimatedArrivalAt;
+    if (!locked?.bidCode || isCompleted || isArrived) {
+      setSecondsRemaining(0);
+      return;
+    }
+    const targetMs = targetIso
+      ? new Date(targetIso).getTime()
+      : Date.now() + Number(tr?.etaMinutes || locked?.etaMinutes || 12) * 60000;
+
+    const tick = () => {
+      setSecondsRemaining(Math.max(0, Math.round((targetMs - Date.now()) / 1000)));
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [tr?.estimatedArrivalAt, locked?.estimatedArrivalAt, tr?.etaMinutes, locked?.bidCode, isCompleted, isArrived]);
+
+  // Live Uber-style automatic GPS approach simulation when toggle is ON
+  useEffect(() => {
+    if (!autoSimulate || !activeSos?.sosCode || !locked?.bidCode || isCompleted) {
       return;
     }
     const timer = setInterval(async () => {
@@ -73,16 +108,16 @@ export default function LiveTrackingCard({
           setAutoSimulate(false);
           notifications.show({
             title: "Vehicle Safely Delivered!",
-            message: "Your tow truck has arrived at the drop-off mechanic. You can now complete payment & review.",
+            message: "Your tow truck has arrived at the maintenance shop. You can now complete payment & review.",
             color: "green",
           });
         }
       } catch (_err) {
         setAutoSimulate(false);
       }
-    }, 2200);
+    }, 2400);
     return () => clearInterval(timer);
-  }, [autoSimulate, activeSos?.sosCode, tr?.phase, locked?.bidCode]);
+  }, [autoSimulate, activeSos?.sosCode, tr?.phase, locked?.bidCode, isCompleted]);
 
   if (!activeSos || !locked?.bidCode) return null;
 
@@ -105,7 +140,6 @@ export default function LiveTrackingCard({
   }
 
   const activeStep = phaseToStepIndex(tr?.phase);
-  const isCompleted = tr?.phase === "COMPLETED";
 
   return (
     <Card
@@ -114,26 +148,26 @@ export default function LiveTrackingCard({
       radius="md"
       withBorder
       style={{
-        borderColor: "#0c8599",
-        borderWidth: 2,
-        background: "linear-gradient(180deg, #f3fafc 0%, #ffffff 42%)",
+        borderColor: "#2b8a3e",
+        borderWidth: 2.5,
+        background: "linear-gradient(180deg, #ebfbee 0%, #ffffff 38%)",
       }}
     >
       <Stack gap="sm">
         <Group justify="space-between" wrap="wrap" gap="xs">
           <Group gap="xs">
-            <IconTruck size={24} color="#0b7285" />
+            <IconTruck size={26} color="#2b8a3e" />
             <div>
-              <Group gap="xs">
-                <Text fw={900} size="md" c="cyan.9">
-                  Live Uber-Style Tow Truck Tracking
+              <Group gap="xs" wrap="wrap">
+                <Text fw={900} size="md" c="green.9">
+                  ✅ Tow Truck Committed & Countdown Timer Running
                 </Text>
-                <Badge color={isCompleted ? "green" : "cyan"} variant="filled">
+                <Badge color="green" variant="filled">
                   {tr?.phase?.replaceAll("_", " ") || "EN ROUTE"}
                 </Badge>
               </Group>
               <Text size="xs" c="dimmed">
-                {locked.providerName} • Driver: <b>{locked.driverName}</b> ({locked.truckPlate}) • Locked Price:{" "}
+                {locked.providerName} • Driver: <b>{locked.driverName}</b> ({locked.truckPlate}) • Locked Bid:{" "}
                 <b>${Number(locked.bidPrice).toFixed(2)} CAD</b>
               </Text>
             </div>
@@ -144,8 +178,8 @@ export default function LiveTrackingCard({
               <Switch
                 checked={autoSimulate}
                 onChange={(e) => setAutoSimulate(e.currentTarget.checked)}
-                color="cyan"
-                label="Live Auto-Move (Watch on Map)"
+                color="green"
+                label="Live Auto-Move on Map"
                 fw={700}
               />
             )}
@@ -153,7 +187,7 @@ export default function LiveTrackingCard({
               <Button
                 size="xs"
                 variant="light"
-                color="cyan"
+                color="green"
                 loading={stepping}
                 leftSection={<IconPlayerPlay size={14} />}
                 onClick={handleManualStep}
@@ -164,26 +198,40 @@ export default function LiveTrackingCard({
           </Group>
         </Group>
 
-        {/* Big Uber-style Live Distance & ETA Metrics */}
+        {/* Tow Truck Dispatch Notification Confirmation Banner */}
+        <Alert
+          color="green"
+          variant="light"
+          icon={locked.driverAcknowledged ? <IconCheck size={18} /> : <IconBellRinging size={18} />}
+          title={
+            locked.driverAcknowledged
+              ? `Driver Confirmed! ${locked.driverName} acknowledged your dispatch and is heading to your location.`
+              : `Dispatch Alert Sent to ${locked.providerName} (${locked.driverName})`
+          }
+        >
+          <Text size="xs">
+            The chosen tow truck operator now sees your live GPS pickup, vehicle details ({activeSos.vehicle.color}{" "}
+            {activeSos.vehicle.make} {activeSos.vehicle.model}), and destination ({activeSos.dropoff.mechanicName || activeSos.dropoff.address}) in their{" "}
+            <b>Tow Driver Console</b>.
+          </Text>
+        </Alert>
+
+        {/* Big Live Second-by-Second Arrival Countdown Timer + Uber Metrics */}
         <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="xs">
-          <Paper p="sm" radius="md" withBorder bg="white">
-            <Text size="xs" c="dimmed" fw={600}>
-              DISTANCE AWAY
+          <Paper p="sm" radius="md" withBorder style={{ background: "#2b8a3e", color: "#ffffff" }}>
+            <Text size="xs" fw={700} style={{ opacity: 0.9 }}>
+              ARRIVAL COUNTDOWN
             </Text>
-            <Text size="xl" fw={900} c="cyan.8">
-              {isCompleted ? "0.0 km" : `${Number(tr?.distanceRemainingKm || 0).toFixed(1)} km`}
+            <Text size="xl" fw={900} style={{ fontVariantNumeric: "tabular-nums", letterSpacing: 1 }}>
+              {isCompleted ? "ARRIVED" : isArrived ? "00:00" : formatCountdown(secondsRemaining)}
             </Text>
           </Paper>
           <Paper p="sm" radius="md" withBorder bg="white">
             <Text size="xs" c="dimmed" fw={600}>
-              LIVE ETA
+              DISTANCE AWAY
             </Text>
-            <Text size="xl" fw={900} c="blue.8">
-              {isCompleted
-                ? "Arrived"
-                : tr?.phase === "ARRIVED_AT_VEHICLE"
-                  ? "On Site"
-                  : `${tr?.etaMinutes || 0} mins`}
+            <Text size="xl" fw={900} c="green.8">
+              {isCompleted ? "0.0 km" : `${Number(tr?.distanceRemainingKm || 0).toFixed(1)} km`}
             </Text>
           </Paper>
           <Paper p="sm" radius="md" withBorder bg="white">
@@ -197,7 +245,7 @@ export default function LiveTrackingCard({
           </Paper>
           <Paper p="sm" radius="md" withBorder bg="white">
             <Text size="xs" c="dimmed" fw={600}>
-              TRUCK SPEED / GPS
+              TRUCK SPEED
             </Text>
             <Text size="lg" fw={800} c="teal.8">
               {tr?.speedKmh || 0} km/h
@@ -211,23 +259,23 @@ export default function LiveTrackingCard({
               <IconRoute size={13} style={{ verticalAlign: "middle", marginRight: 4 }} />
               Heading to: {tr?.targetLabel || activeSos.pickup.address}
             </Text>
-            <Text size="xs" fw={800} c="cyan.8">
+            <Text size="xs" fw={800} c="green.8">
               {tr?.progressPct || 0}% of current leg
             </Text>
           </Group>
           <Progress
             value={tr?.progressPct || 0}
-            color={isCompleted ? "green" : "cyan"}
+            color="green"
             size="lg"
             radius="xl"
             animated={!isCompleted}
           />
         </div>
 
-        <Stepper active={activeStep} size="xs" color="cyan" allowNextStepsSelect={false}>
-          <Stepper.Step label="En Route" description="Heading to your car" />
-          <Stepper.Step label="Arrived" description="Winching / loading" />
-          <Stepper.Step label="Towing" description="To drop-off shop" />
+        <Stepper active={activeStep} size="xs" color="green" allowNextStepsSelect={false}>
+          <Stepper.Step label="En Route" description="Timer running" />
+          <Stepper.Step label="Arrived" description="Loading car" />
+          <Stepper.Step label="Towing" description="To maintenance shop" />
           <Stepper.Step label="Delivered" description="Safe drop-off" />
         </Stepper>
 
@@ -239,7 +287,7 @@ export default function LiveTrackingCard({
               component="a"
               href={`tel:${locked.driverPhone}`}
               variant="light"
-              color="teal"
+              color="green"
               size="sm"
               leftSection={<IconPhone size={15} />}
             >

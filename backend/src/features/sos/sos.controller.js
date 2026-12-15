@@ -54,4 +54,13 @@ export const sosController = {
       next(err);
     }
   },
+
+  async driverAcknowledge(req, res, next) {
+    try {
+      const result = await sosUseCase.acknowledgeDispatch(req.params.sosCode);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
 };

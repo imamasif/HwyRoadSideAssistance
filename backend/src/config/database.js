@@ -29,9 +29,10 @@ export async function disconnectDatabase() {
 }
 
 export function getDatabaseStatus() {
+  const connected = mongoose.connection.readyState === 1;
   return {
-    connected: mongoose.connection.readyState === 1,
-    mode: dbMode,
+    connected,
+    mode: connected ? "mongodb" : dbMode,
     readyState: mongoose.connection.readyState,
     dbName: mongoose.connection?.name || "hwy_roadside_assistance",
   };

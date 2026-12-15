@@ -10,10 +10,79 @@ import { hashPassword } from "../shared/password.js";
  * Default corridor: Ontario Hwy 401 / Rural Wellington County (Rockwood / Guelph / Milton / Cambridge / London).
  * Switching 50 km -> 100 km -> 200 km visibly expands Mechanics, Tow Trucks, and Safety Shelters.
  */
+export async function ensureWellKnownChainsSeeded() {
+  const mrLubeEntries = [
+    {
+      providerCode: "MECH-MRLB1",
+      type: "MECHANIC",
+      brandChain: "Mr. Lube + Tires",
+      businessName: "Mr. Lube + Tires - Guelph (No Appointment Needed)",
+      contactName: "Jason Gill",
+      phone: "519-555-0166",
+      address: "355 Speedvale Ave E",
+      city: "Guelph",
+      region: "ON",
+      country: "CA",
+      homeLocation: { lat: 43.5635, lng: -80.2442 },
+      serviceRadiusKm: 100,
+      is24Hours: false,
+      workingHours: "Mon-Sat 8:00 AM - 7:00 PM | Sun 9:00 AM - 6:00 PM (Drive-In Express)",
+      servicesOffered: [
+        "Express Oil & Fluid Rescue",
+        "Flat Tire & Winter Tire Swap",
+        "Battery Replacement",
+        "Coolant & Transmission Check",
+        "Warranty-Approved Maintenance",
+      ],
+      acceptsCaaAaa: true,
+      acceptsCreditCardRoadside: true,
+      rating: 4.85,
+      reviewCount: 78,
+      isAvailable: true,
+    },
+    {
+      providerCode: "MECH-MRLB2",
+      type: "MECHANIC",
+      brandChain: "Mr. Lube + Tires",
+      businessName: "Mr. Lube + Tires - Milton Hwy 401 Corridor",
+      contactName: "Tariq Mahmood",
+      phone: "905-555-0169",
+      address: "810 Main St E",
+      city: "Milton",
+      region: "ON",
+      country: "CA",
+      homeLocation: { lat: 43.5198, lng: -79.8695 },
+      serviceRadiusKm: 100,
+      is24Hours: false,
+      workingHours: "Mon-Sat 8:00 AM - 7:00 PM | Sun 9:00 AM - 5:00 PM",
+      servicesOffered: [
+        "Express Maintenance",
+        "Battery & Alternator Test",
+        "Tire Repair & Replacement",
+        "Wipers & Winter Fluids",
+      ],
+      acceptsCaaAaa: true,
+      acceptsCreditCardRoadside: true,
+      rating: 4.81,
+      reviewCount: 62,
+      isAvailable: true,
+    },
+  ];
+
+  for (const entry of mrLubeEntries) {
+    await ProviderModel.updateOne(
+      { providerCode: entry.providerCode },
+      { $setOnInsert: entry },
+      { upsert: true }
+    );
+  }
+}
+
 export async function seedDatabaseIfEmpty() {
   const existingProviders = await ProviderModel.countDocuments();
   if (existingProviders > 0) {
-    return { seeded: false, reason: "already-populated" };
+    await ensureWellKnownChainsSeeded();
+    return { seeded: false, reason: "already-populated-chains-ensured" };
   }
 
   // 1. Demo Users (Motorist, 2 Tow Drivers, Mechanic Owner)
@@ -696,5 +765,6 @@ export async function seedDatabaseIfEmpty() {
     },
   ]);
 
+  await ensureWellKnownChainsSeeded();
   return { seeded: true };
 }

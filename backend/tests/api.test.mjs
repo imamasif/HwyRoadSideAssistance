@@ -269,4 +269,53 @@ describe("HwyRoadSideAssistance End-to-End API & MongoDB Flow", () => {
     assert.equal(rev.status, 201);
     assert.equal(rev.body.providerStats.rating, 5);
   });
+
+  it("includes Mr. Lube + Tires, generates instant competing tow offers, starts arrival countdown on lock & lets chosen tow truck acknowledge dispatch", async () => {
+    const near = await api("/api/providers/nearby?lat=43.518&lng=-80.145&radiusKm=50&type=MECHANIC");
+    assert.equal(near.status, 200);
+    const mrLube = near.body.providers.find((p) => p.brandChain === "Mr. Lube + Tires");
+    assert.ok(mrLube, "Expected Mr. Lube + Tires in nearby mechanics");
+
+    const sos = await api("/api/sos", {
+      method: "POST",
+      body: JSON.stringify({
+        motoristName: "Tariq Driver",
+        motoristPhone: "905-555-7777",
+        vehicle: { make: "Nissan", model: "Rogue", year: 2021, color: "Silver", drivetrain: "AWD" },
+        issueType: "FLAT_TIRE",
+        pickup: { lat: 43.518, lng: -80.145, address: "Hwy 401 WB" },
+        dropoff: {
+          lat: mrLube.homeLocation.lat,
+          lng: mrLube.homeLocation.lng,
+          address: mrLube.address,
+          mechanicCode: mrLube.providerCode,
+          mechanicName: mrLube.businessName,
+        },
+        searchRadiusKm: 100,
+      }),
+    });
+    assert.equal(sos.status, 201);
+    const sosCode = sos.body.sos.sosCode;
+
+    // Request automatic competing offers from nearest/roaming tow trucks
+    const offers = await api(`/api/bids/sos/${sosCode}/request-offers`, { method: "POST" });
+    assert.equal(offers.status, 201);
+    assert.ok(offers.body.bids.length >= 2, "Expected multiple competing tow offers");
+
+    // Lock chosen bid -> starts countdown timer (estimatedArrivalAt) & notifies driver
+    const locked = await api(`/api/bids/${offers.body.bids[0].bidCode}/commit`, { method: "POST" });
+    assert.equal(locked.status, 200);
+    assert.ok(locked.body.sos.lockedBid.estimatedArrivalAt, "Arrival countdown timestamp must be set");
+    assert.ok(locked.body.sos.lockedBid.driverNotifiedAt, "Driver notification timestamp must be set");
+    assert.equal(locked.body.sos.lockedBid.driverAcknowledged, false);
+
+    // Chosen tow truck checks assigned jobs and confirms dispatch
+    const assigned = await api(`/api/sos?providerCode=${locked.body.sos.lockedBid.providerCode}`);
+    assert.equal(assigned.status, 200);
+    assert.ok(assigned.body.requests.some((r) => r.sosCode === sosCode));
+
+    const ack = await api(`/api/sos/${sosCode}/driver-acknowledge`, { method: "POST" });
+    assert.equal(ack.status, 200);
+    assert.equal(ack.body.sos.lockedBid.driverAcknowledged, true);
+  });
 });

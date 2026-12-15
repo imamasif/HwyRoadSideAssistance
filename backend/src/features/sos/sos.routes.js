@@ -24,5 +24,6 @@ router.post(
   validate(stepTrackingSchema, "body"),
   sosController.stepTracking
 );
+router.post("/:sosCode/driver-acknowledge", sosController.driverAcknowledge);
 
 export default router;

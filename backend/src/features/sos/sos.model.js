@@ -93,6 +93,10 @@ const sosRequestSchema = new mongoose.Schema(
       bidPrice: { type: Number, default: null },
       etaMinutes: { type: Number, default: null },
       lockedAt: { type: Date, default: null },
+      estimatedArrivalAt: { type: Date, default: null },
+      driverNotifiedAt: { type: Date, default: null },
+      driverAcknowledged: { type: Boolean, default: false },
+      driverAcknowledgedAt: { type: Date, default: null },
     },
     paymentStatus: {
       type: String,
@@ -119,6 +123,7 @@ const sosRequestSchema = new mongoose.Schema(
       progressPct: { type: Number, default: 0 },
       distanceRemainingKm: { type: Number, default: 0 },
       etaMinutes: { type: Number, default: 0 },
+      estimatedArrivalAt: { type: Date, default: null },
       estimatedArrivalClock: { type: String, default: "" },
       locationSource: { type: String, default: "CELL_GPS_LIVE" },
       lastUpdatedAt: { type: Date, default: null },

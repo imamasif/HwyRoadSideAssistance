@@ -16,21 +16,52 @@ import {
   Textarea,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconGavel, IconGps, IconRadar, IconSnowflake, IconTruck, IconUsers } from "@tabler/icons-react";
+import {
+  IconBellRinging,
+  IconCheck,
+  IconExternalLink,
+  IconGavel,
+  IconGps,
+  IconNavigation,
+  IconPhone,
+  IconRadar,
+  IconSnowflake,
+  IconTruck,
+  IconUsers,
+} from "@tabler/icons-react";
 import { sosApi } from "../../sos/api/sosApi.js";
 import { providersApi } from "../api/providersApi.js";
 
+function formatMmSs(targetIso) {
+  if (!targetIso) return "--:--";
+  const diff = Math.max(0, Math.round((new Date(targetIso).getTime() - Date.now()) / 1000));
+  const mins = Math.floor(diff / 60);
+  const secs = diff % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
 export default function TowDriverConsole({
   allProviders = [],
+  allSosList = [],
   openSosList = [],
   origin,
   onBidSubmitted,
+  onDispatchUpdated,
   onGpsUpdated,
 }) {
   const towAccounts = allProviders.filter((p) => p.type === "TOW_TRUCK" || p.type === "ROADSIDE_TECH");
-  const [selectedTowCode, setSelectedTowCode] = useState(towAccounts[0]?.providerCode || "TOW-ROAM1");
+  const assignedJobsAll = allSosList.filter(
+    (s) => s.lockedBid?.providerCode && s.status !== "CANCELLED"
+  );
+
+  // Auto-select the winning tow truck if one has an active assigned job so the operator immediately sees their won bid!
+  const [selectedTowCode, setSelectedTowCode] = useState(
+    assignedJobsAll[0]?.lockedBid?.providerCode || towAccounts[0]?.providerCode || "TOW-ROAM1"
+  );
   const [cellTracking, setCellTracking] = useState(true);
   const [updatingGps, setUpdatingGps] = useState(false);
+  const [actionBusyCode, setActionBusyCode] = useState("");
+  const [, setClockTick] = useState(0);
 
   const [bidForm, setBidForm] = useState({
     sosCode: openSosList[0]?.sosCode || "",
@@ -42,6 +73,12 @@ export default function TowDriverConsole({
     notes: "Flatbed truck roaming nearby via cell GPS. Heated cab ready for family!",
   });
   const [submittingBid, setSubmittingBid] = useState(false);
+
+  // Tick every second so assigned dispatch countdown timers stay live
+  useEffect(() => {
+    const id = setInterval(() => setClockTick((n) => n + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
 
   useEffect(() => {
     if (towAccounts.length && !towAccounts.some((t) => t.providerCode === selectedTowCode)) {
@@ -63,6 +100,64 @@ export default function TowDriverConsole({
   }, [openSosList]);
 
   const activeTow = towAccounts.find((t) => t.providerCode === selectedTowCode);
+  const myAssignedJobs = assignedJobsAll.filter(
+    (s) => s.lockedBid?.providerCode === selectedTowCode
+  );
+  const otherAssignedJobs = assignedJobsAll.filter(
+    (s) => s.lockedBid?.providerCode !== selectedTowCode
+  );
+
+  async function handleAcknowledge(sosCode) {
+    setActionBusyCode(sosCode);
+    try {
+      const res = await sosApi.driverAcknowledge(sosCode);
+      notifications.show({
+        title: "Dispatch Confirmed!",
+        message: res.message,
+        color: "green",
+      });
+      if (onDispatchUpdated) onDispatchUpdated(sosCode);
+    } catch (err) {
+      notifications.show({ title: "Acknowledge failed", message: err.message, color: "red" });
+    } finally {
+      setActionBusyCode("");
+    }
+  }
+
+  async function handleUpdatePhase(sos, phase) {
+    setActionBusyCode(sos.sosCode);
+    try {
+      const lat =
+        phase === "COMPLETED"
+          ? sos.dropoff.lat
+          : phase === "ARRIVED_AT_VEHICLE" || phase === "TOWING_TO_DROPOFF"
+            ? sos.pickup.lat
+            : sos.liveTracking?.towLat || sos.pickup.lat;
+      const lng =
+        phase === "COMPLETED"
+          ? sos.dropoff.lng
+          : phase === "ARRIVED_AT_VEHICLE" || phase === "TOWING_TO_DROPOFF"
+            ? sos.pickup.lng
+            : sos.liveTracking?.towLng || sos.pickup.lng;
+
+      await sosApi.updateTrackingLocation(sos.sosCode, {
+        lat,
+        lng,
+        speedKmh: phase === "ARRIVED_AT_VEHICLE" || phase === "COMPLETED" ? 0 : 70,
+        phase,
+      });
+      notifications.show({
+        title: `Status Updated: ${phase.replaceAll("_", " ")}`,
+        message: "Motorist's live Google Map & countdown timer updated immediately.",
+        color: "green",
+      });
+      if (onDispatchUpdated) onDispatchUpdated(sos.sosCode);
+    } catch (err) {
+      notifications.show({ title: "Status update failed", message: err.message, color: "red" });
+    } finally {
+      setActionBusyCode("");
+    }
+  }
 
   async function handleUpdateCellGps(enabled, customLat = null, customLng = null) {
     if (!selectedTowCode) return;
@@ -135,6 +230,217 @@ export default function TowDriverConsole({
 
   return (
     <Stack gap="md">
+      {/* BRIGHT GREEN WON-BID DISPATCH ALERT FOR CHOSEN TOW TRUCK OPERATOR */}
+      {myAssignedJobs.length > 0 && (
+        <Card
+          shadow="md"
+          padding="md"
+          radius="md"
+          withBorder
+          style={{
+            borderColor: "#2b8a3e",
+            borderWidth: 3,
+            background: "linear-gradient(180deg, #d3f9d8 0%, #ebfbee 35%, #ffffff 100%)",
+          }}
+        >
+          <Stack gap="sm">
+            <Group justify="space-between" wrap="wrap">
+              <Group gap="xs">
+                <IconBellRinging size={26} color="#2b8a3e" />
+                <div>
+                  <Text fw={900} size="md" c="green.9">
+                    🎉 BID WON! YOU HAVE BEEN CHOSEN TO ASSIST ({myAssignedJobs.length} ACTIVE DISPATCH)
+                  </Text>
+                  <Text size="xs" c="green.8" fw={600}>
+                    A stranded motorist locked your bid! Confirm below and navigate to their live GPS immediately.
+                  </Text>
+                </div>
+              </Group>
+              <Badge color="green" size="lg" variant="filled">
+                ASSIGNED TO {activeTow?.businessName}
+              </Badge>
+            </Group>
+
+            {myAssignedJobs.map((job) => {
+              const pickupNavUrl = `https://www.google.com/maps/dir/?api=1&destination=${job.pickup.lat},${job.pickup.lng}&travelmode=driving`;
+              const fullRouteUrl = `https://www.google.com/maps/dir/?api=1&origin=${job.pickup.lat},${job.pickup.lng}&destination=${job.dropoff.lat},${job.dropoff.lng}&travelmode=driving`;
+              const isBusy = actionBusyCode === job.sosCode;
+
+              return (
+                <Paper key={job.sosCode} p="md" radius="md" withBorder bg="white" style={{ borderColor: "#2b8a3e", borderWidth: 2 }}>
+                  <Stack gap="xs">
+                    <Group justify="space-between" wrap="wrap" gap="xs">
+                      <div>
+                        <Group gap="xs" wrap="wrap">
+                          <Badge color="green" variant="filled">
+                            {job.sosCode}
+                          </Badge>
+                          <Badge color="dark" variant="light">
+                            Status: {job.status.replaceAll("_", " ")}
+                          </Badge>
+                          <Badge color="green" variant="outline">
+                            Locked Payout: ${Number(job.lockedBid.bidPrice).toFixed(2)} CAD
+                          </Badge>
+                        </Group>
+                        <Text fw={900} size="md" mt={6}>
+                          Motorist: {job.motoristName} • {job.vehicle.year} {job.vehicle.color}{" "}
+                          {job.vehicle.make} {job.vehicle.model} ({job.vehicle.drivetrain}) — Plate:{" "}
+                          {job.vehicle.licensePlate || "N/A"}
+                        </Text>
+                      </div>
+
+                      <Paper p="xs" radius="md" style={{ background: "#2b8a3e", color: "#ffffff", textAlign: "center", minWidth: 118 }}>
+                        <Text size="xs" fw={700}>
+                          TIME LEFT
+                        </Text>
+                        <Text size="lg" fw={900} style={{ fontVariantNumeric: "tabular-nums" }}>
+                          {job.status === "COMPLETED"
+                            ? "DONE"
+                            : formatMmSs(job.liveTracking?.estimatedArrivalAt || job.lockedBid?.estimatedArrivalAt)}
+                        </Text>
+                      </Paper>
+                    </Group>
+
+                    <Text size="sm">
+                      <b>📍 Pickup Stranded Car:</b> {job.pickup.address} ({job.pickup.lat.toFixed(4)},{" "}
+                      {job.pickup.lng.toFixed(4)})
+                    </Text>
+                    <Text size="sm">
+                      <b>🏁 Tow Destination:</b> {job.dropoff.mechanicName || job.dropoff.address} (
+                      {job.towDistanceKm} km tow)
+                    </Text>
+                    <Group gap="xs" wrap="wrap">
+                      <Badge color="red" variant="light">
+                        Issue: {job.issueType.replaceAll("_", " ")}
+                      </Badge>
+                      {job.hasFamilyWithKids && (
+                        <Badge color="orange" variant="filled" leftSection={<IconUsers size={11} />}>
+                          PRIORITY: Family + {job.kidsCount} Small Kids!
+                        </Badge>
+                      )}
+                      <Badge color="indigo" variant="light" leftSection={<IconSnowflake size={11} />}>
+                        Weather: {job.weatherCondition.replaceAll("_", " ")}
+                      </Badge>
+                    </Group>
+
+                    <Divider my={4} />
+
+                    <Group gap="xs" wrap="wrap">
+                      {!job.lockedBid.driverAcknowledged ? (
+                        <Button
+                          color="green"
+                          size="sm"
+                          loading={isBusy}
+                          leftSection={<IconCheck size={16} />}
+                          onClick={() => handleAcknowledge(job.sosCode)}
+                        >
+                          Confirm Dispatch — I'm On My Way!
+                        </Button>
+                      ) : (
+                        <Badge color="green" size="lg" variant="light" leftSection={<IconCheck size={14} />}>
+                          Confirmed On The Way
+                        </Badge>
+                      )}
+
+                      <Button
+                        component="a"
+                        href={`tel:${job.motoristPhone}`}
+                        color="teal"
+                        variant="light"
+                        size="sm"
+                        leftSection={<IconPhone size={15} />}
+                      >
+                        Call Motorist ({job.motoristPhone})
+                      </Button>
+
+                      <Button
+                        component="a"
+                        href={pickupNavUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        color="blue"
+                        variant="filled"
+                        size="sm"
+                        leftSection={<IconNavigation size={15} />}
+                        rightSection={<IconExternalLink size={13} />}
+                      >
+                        Navigate to Stranded Car
+                      </Button>
+
+                      <Button
+                        component="a"
+                        href={fullRouteUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        variant="default"
+                        size="sm"
+                        rightSection={<IconExternalLink size={13} />}
+                      >
+                        Tow Route to Shop
+                      </Button>
+                    </Group>
+
+                    {job.status !== "COMPLETED" && (
+                      <Group gap="xs" wrap="wrap" mt={4}>
+                        <Text size="xs" fw={700} c="dimmed">
+                          Update Live Job Stage:
+                        </Text>
+                        <Button
+                          size="xs"
+                          variant="light"
+                          color="teal"
+                          loading={isBusy}
+                          onClick={() => handleUpdatePhase(job, "ARRIVED_AT_VEHICLE")}
+                        >
+                          1. Arrived at Car
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="light"
+                          color="indigo"
+                          loading={isBusy}
+                          onClick={() => handleUpdatePhase(job, "TOWING_TO_DROPOFF")}
+                        >
+                          2. Towing to Destination
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="filled"
+                          color="green"
+                          loading={isBusy}
+                          onClick={() => handleUpdatePhase(job, "COMPLETED")}
+                        >
+                          3. Delivered & Completed
+                        </Button>
+                      </Group>
+                    )}
+                  </Stack>
+                </Paper>
+              );
+            })}
+          </Stack>
+        </Card>
+      )}
+
+      {/* Quick switch notice if another tow truck in the fleet won a bid */}
+      {myAssignedJobs.length === 0 && otherAssignedJobs.length > 0 && (
+        <Alert color="green" icon={<IconBellRinging size={18} />} title="Another Tow Truck Won an Active Bid!">
+          <Group justify="space-between" wrap="wrap" gap="xs">
+            <Text size="xs">
+              <b>{otherAssignedJobs[0].lockedBid.providerName}</b> was chosen for{" "}
+              <b>{otherAssignedJobs[0].sosCode}</b>. Switch your active tow truck account to view their green dispatch alert!
+            </Text>
+            <Button
+              size="xs"
+              color="green"
+              onClick={() => setSelectedTowCode(otherAssignedJobs[0].lockedBid.providerCode)}
+            >
+              Switch to {otherAssignedJobs[0].lockedBid.providerName}
+            </Button>
+          </Group>
+        </Alert>
+      )}
+
       <Card shadow="sm" padding="md" radius="md" withBorder>
         <Stack gap="sm">
           <Group justify="space-between" wrap="wrap">
@@ -162,10 +468,13 @@ export default function TowDriverConsole({
                 label="Select Your Tow Truck Account"
                 value={selectedTowCode}
                 onChange={(val) => setSelectedTowCode(val || "")}
-                data={towAccounts.map((t) => ({
-                  value: t.providerCode,
-                  label: `${t.businessName} (${t.city})`,
-                }))}
+                data={towAccounts.map((t) => {
+                  const wonCount = assignedJobsAll.filter((j) => j.lockedBid?.providerCode === t.providerCode).length;
+                  return {
+                    value: t.providerCode,
+                    label: `${t.businessName} (${t.city})${wonCount ? ` — 🟢 ${wonCount} WON JOB!` : ""}`,
+                  };
+                })}
               />
             </Grid.Col>
             <Grid.Col span={{ base: 12, md: 4 }}>
@@ -203,14 +512,14 @@ export default function TowDriverConsole({
                 Open Stranded Motorist Calls — Submit Competing Tow Bid
               </Text>
               <Text size="xs" c="dimmed">
-                Review vehicle make/model/color, pickup → drop-off route, and weather before sending your bid.
+                Review vehicle make/model/color, pickup → destination route, and weather before sending your bid.
               </Text>
             </div>
           </Group>
 
           {openSosList.length === 0 ? (
-            <Alert color="blue" title="No Open SOS Requests Right Now">
-              All current roadside calls have been locked or completed. Broadcast a new SOS on the Motorist SOS tab to test live bidding!
+            <Alert color="blue" title="No Open SOS Requests Waiting for Bids">
+              All current roadside calls have been locked or completed. Create a new request on the Motorist SOS tab to test live bidding!
             </Alert>
           ) : (
             <form onSubmit={handleSubmitBid}>
@@ -221,7 +530,7 @@ export default function TowDriverConsole({
                   onChange={(val) => setBidForm({ ...bidForm, sosCode: val || "" })}
                   data={openSosList.map((s) => ({
                     value: s.sosCode,
-                    label: `${s.sosCode} — ${s.vehicle.year} ${s.vehicle.color} ${s.vehicle.make} ${s.vehicle.model} (${s.towDistanceKm} km tow)`,
+                    label: `${s.sosCode} — ${s.vehicle.year} ${s.vehicle.color} ${s.vehicle.make} ${s.vehicle.model} (${s.towDistanceKm} km tow → ${s.dropoff.mechanicName || s.dropoff.address})`,
                   }))}
                 />
 

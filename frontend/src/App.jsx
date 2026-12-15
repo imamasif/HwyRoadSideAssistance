@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Alert,
   AppShell,
   Badge,
   Burger,
@@ -12,6 +13,7 @@ import {
   SegmentedControl,
   Select,
   Stack,
+  Stepper,
   Switch,
   Text,
   Title,
@@ -20,6 +22,7 @@ import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import {
   IconAlertTriangle,
+  IconBellRinging,
   IconGps,
   IconHeartHandshake,
   IconLogin,
@@ -60,6 +63,7 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState("sos");
   const [origin, setOrigin] = useState(DEFAULT_ORIGIN);
+  const [gpsStatus, setGpsStatus] = useState("detecting"); // detecting | live | demo
   const [radiusKm, setRadiusKm] = useState(100);
   const [weatherCondition, setWeatherCondition] = useState("SNOW_WINDY");
   const [hasFamilyWithKids, setHasFamilyWithKids] = useState(true);
@@ -75,6 +79,7 @@ export default function App() {
   const [activeSos, setActiveSos] = useState(null);
   const [bids, setBids] = useState([]);
   const [selectedDropoffMechanic, setSelectedDropoffMechanic] = useState(null);
+  const bidsBoardRef = useRef(null);
 
   const loadDirectoryAndSafety = useCallback(async () => {
     try {
@@ -104,25 +109,52 @@ export default function App() {
     }
   }, [origin.lat, origin.lng, radiusKm, weatherCondition, hasFamilyWithKids]);
 
-  const loadSosRequests = useCallback(async (preferredCode = null) => {
-    try {
-      const res = await sosApi.list({ status: "ALL" });
-      const list = res.requests || [];
-      setSosList(list);
-      const chosenCode = preferredCode || activeSosCode || list[0]?.sosCode || "";
-      if (chosenCode) {
-        setActiveSosCode(chosenCode);
-        const found = list.find((s) => s.sosCode === chosenCode) || list[0];
-        if (found) {
-          setActiveSos(found);
-          const bidRes = await sosApi.listBids(found.sosCode);
-          setBids(bidRes.bids || []);
+  const loadSosRequests = useCallback(
+    async (preferredCode = null, silent = false) => {
+      try {
+        const res = await sosApi.list({ status: "ALL" });
+        const list = res.requests || [];
+        setSosList(list);
+        const chosenCode = preferredCode || activeSosCode || list[0]?.sosCode || "";
+        if (chosenCode) {
+          setActiveSosCode(chosenCode);
+          const found = list.find((s) => s.sosCode === chosenCode) || list[0];
+          if (found) {
+            setActiveSos(found);
+            const bidRes = await sosApi.listBids(found.sosCode);
+            setBids(bidRes.bids || []);
+          }
+        }
+      } catch (err) {
+        if (!silent) {
+          notifications.show({ title: "SOS load error", message: err.message, color: "red" });
         }
       }
-    } catch (err) {
-      notifications.show({ title: "SOS load error", message: err.message, color: "red" });
+    },
+    [activeSosCode]
+  );
+
+  // AUTO-TRACK LIVE USER GPS ON APP OPEN!
+  useEffect(() => {
+    if (!navigator.geolocation) {
+      setGpsStatus("demo");
+      return;
     }
-  }, [activeSosCode]);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const next = {
+          lat: Number(pos.coords.latitude.toFixed(5)),
+          lng: Number(pos.coords.longitude.toFixed(5)),
+        };
+        setOrigin(next);
+        setGpsStatus("live");
+      },
+      () => {
+        setGpsStatus("demo");
+      },
+      { enableHighAccuracy: true, timeout: 6000 }
+    );
+  }, []);
 
   useEffect(() => {
     loadDirectoryAndSafety();
@@ -131,6 +163,14 @@ export default function App() {
   useEffect(() => {
     loadSosRequests();
   }, []);
+
+  // Poll live SOS / bid lock / driver dispatch status every 6 seconds so both Motorist & Tow Driver stay synced live!
+  useEffect(() => {
+    const id = setInterval(() => {
+      loadSosRequests(activeSosCode || null, true);
+    }, 6000);
+    return () => clearInterval(id);
+  }, [activeSosCode, loadSosRequests]);
 
   async function handleSelectSosCode(code) {
     setActiveSosCode(code);
@@ -155,6 +195,7 @@ export default function App() {
       });
       return;
     }
+    setGpsStatus("detecting");
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const next = {
@@ -162,29 +203,47 @@ export default function App() {
           lng: Number(pos.coords.longitude.toFixed(5)),
         };
         setOrigin(next);
+        setGpsStatus("live");
         notifications.show({
           title: "Live GPS Locked!",
-          message: `Updated breakdown location to ${next.lat}, ${next.lng}.`,
+          message: `Tracking your live coordinates: ${next.lat}, ${next.lng}.`,
           color: "teal",
         });
       },
       () => {
+        setGpsStatus("demo");
         notifications.show({
-          title: "Using Hwy 401 Countryside Demo GPS",
+          title: "Using Hwy 401 Countryside Corridor",
           message: "Location permission declined — you can also click anywhere on the map to relocate.",
           color: "blue",
         });
-      }
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
     );
   }
 
   const mechanics = nearbyProviders.filter((p) => p.type === "MECHANIC");
+  const allMechanics = allProviders.filter((p) => p.type === "MECHANIC");
   const openSosList = sosList.filter((s) => s.status === "OPEN_FOR_BIDS");
+  const activeAssignedDispatches = sosList.filter(
+    (s) => s.lockedBid?.providerCode && s.status !== "COMPLETED" && s.status !== "CANCELLED"
+  );
+
+  // Determine current guided step (0 = GPS tracked, 1 = destination chosen, 2 = bids ready, 3 = locked green & timer running)
+  const guidedStep = activeSos?.lockedBid?.bidCode
+    ? activeSos.status === "COMPLETED"
+      ? 4
+      : 3
+    : bids.length > 0
+      ? 2
+      : selectedDropoffMechanic
+        ? 1
+        : 0;
 
   return (
     <AppShell
       header={{ height: { base: 64, sm: 68 } }}
-      navbar={{ width: 270, breakpoint: "md", collapsed: { mobile: !navOpened } }}
+      navbar={{ width: 275, breakpoint: "md", collapsed: { mobile: !navOpened } }}
       padding="md"
     >
       {/* Responsive Top Header */}
@@ -196,14 +255,19 @@ export default function App() {
             <div>
               <Group gap={6} wrap="nowrap">
                 <Title order={4} c="white" lh={1.1}>
-                  HwyRescue
+                  HwyHelp
                 </Title>
-                <Badge color="cyan" variant="filled" size="xs" visibleFrom="xs">
-                  USA & CANADA 24/7
+                <Badge
+                  color={gpsStatus === "live" ? "green" : "cyan"}
+                  variant="filled"
+                  size="xs"
+                  visibleFrom="xs"
+                >
+                  {gpsStatus === "live" ? "● LIVE GPS TRACKED" : "USA & CANADA 24/7"}
                 </Badge>
               </Group>
               <Text size="xs" c="gray.4" visibleFrom="sm">
-                Countryside Breakdown SOS • Live Tow Bidding • Uber-Style Tracking • Family Winter Shelter
+                Live GPS • Nearest Mr. Lube / Canadian Tire / Mechanics • Competing Tow Bids • Green Lock & Timer
               </Text>
             </div>
           </Group>
@@ -220,13 +284,13 @@ export default function App() {
             </Button>
             <Button
               variant="light"
-              color="cyan"
+              color={gpsStatus === "live" ? "green" : "cyan"}
               size="xs"
               visibleFrom="sm"
               leftSection={<IconGps size={14} />}
               onClick={handleDetectBrowserGps}
             >
-              My GPS
+              {gpsStatus === "live" ? "Live GPS" : "My GPS"}
             </Button>
             {user ? (
               <Group gap={6} wrap="nowrap">
@@ -282,8 +346,8 @@ export default function App() {
 
             <NavLink
               active={activeTab === "sos"}
-              label="SOS, Bids & Live Tow Map"
-              description="Broadcast SOS, lock bid & track tow live"
+              label="SOS, Bids & Live Tow Timer"
+              description="Pick shop, lock bid green & track"
               leftSection={<IconAlertTriangle size={18} color="#e03131" />}
               onClick={() => {
                 setActiveTab("sos");
@@ -293,8 +357,8 @@ export default function App() {
             />
             <NavLink
               active={activeTab === "providers"}
-              label="Mechanics & Tow Trucks"
-              description="Canadian Tire, Costco, 24/7 Shops"
+              label="Mechanics & Tow Directory"
+              description="Mr. Lube, Canadian Tire, Costco"
               leftSection={<IconTool size={18} color="#e8590c" />}
               rightSection={<Badge size="xs">{providerCounts.total || 0}</Badge>}
               onClick={() => {
@@ -305,7 +369,7 @@ export default function App() {
             <NavLink
               active={activeTab === "safety"}
               label="Family & Winter Safety Hub"
-              description="Uber, Motels, Masjids, Churches, Shelters"
+              description="Uber, Motels, Masjids, Churches"
               leftSection={<IconHeartHandshake size={18} color="#099268" />}
               rightSection={
                 <Badge size="xs" color={hasFamilyWithKids ? "orange" : "teal"}>
@@ -319,13 +383,29 @@ export default function App() {
             />
             <NavLink
               active={activeTab === "driver"}
-              label="Tow Driver & Cell-GPS Console"
-              description="Roaming GPS Beacon & Submit Bids"
-              leftSection={<IconTruck size={18} color="#0b7285" />}
+              label="Tow Driver Dispatch Console"
+              description={
+                activeAssignedDispatches.length
+                  ? `${activeAssignedDispatches.length} WON BID — Assist Motorist!`
+                  : "Cell-GPS Beacon & Submit Bids"
+              }
+              leftSection={
+                activeAssignedDispatches.length ? (
+                  <IconBellRinging size={18} color="#2b8a3e" />
+                ) : (
+                  <IconTruck size={18} color="#0b7285" />
+                )
+              }
               rightSection={
-                <Badge size="xs" color="cyan">
-                  {openSosList.length} Open
-                </Badge>
+                activeAssignedDispatches.length ? (
+                  <Badge size="xs" color="green" variant="filled">
+                    {activeAssignedDispatches.length} WON!
+                  </Badge>
+                ) : (
+                  <Badge size="xs" color="cyan">
+                    {openSosList.length} Open
+                  </Badge>
+                )
               }
               onClick={() => {
                 setActiveTab("driver");
@@ -353,7 +433,7 @@ export default function App() {
               leftSection={<IconGps size={14} />}
               onClick={handleDetectBrowserGps}
             >
-              Use My Phone/Laptop GPS
+              Re-Center My Live GPS
             </Button>
           </Stack>
 
@@ -371,7 +451,51 @@ export default function App() {
       {/* Main Content */}
       <AppShell.Main>
         <Stack gap="md" maw={1380} mx="auto">
-          {/* Interactive Google Map Always Visible on SOS & Providers & Safety Views */}
+          {/* Guided 4-Step Flow Header */}
+          {activeTab === "sos" && (
+            <Paper p="sm" radius="md" withBorder bg="white">
+              <Stepper active={guidedStep} color="green" size="xs" allowNextStepsSelect={false}>
+                <Stepper.Step
+                  label="1. Live GPS Tracked"
+                  description={gpsStatus === "live" ? "Your live location" : "Hwy 401 / Tap map"}
+                />
+                <Stepper.Step
+                  label="2. Pick Maintenance Shop"
+                  description="Mr. Lube, Canadian Tire, etc."
+                />
+                <Stepper.Step
+                  label="3. Compare & Lock Bid"
+                  description="Turns GREEN when committed"
+                />
+                <Stepper.Step
+                  label="4. Timer & Tow Notified"
+                  description="Live countdown & map"
+                />
+              </Stepper>
+            </Paper>
+          )}
+
+          {/* Helpful hint if user's live GPS is > 200 km outside Ontario demo corridor */}
+          {activeTab !== "driver" && nearbyProviders.length === 0 && (
+            <Alert color="blue" title="Your Live GPS is Outside Our Seeded Demo Corridor">
+              <Group justify="space-between" wrap="wrap" gap="xs">
+                <Text size="xs">
+                  No shops are registered within {radiusKm} km of ({origin.lat.toFixed(3)}, {origin.lng.toFixed(3)}) yet.
+                  You can add a local mechanic/tow truck, expand to 200 km, or jump to our Ontario Hwy 401 live corridor (Mr. Lube, Canadian Tire, Costco, Midas + Roaming Tows).
+                </Text>
+                <Group gap="xs">
+                  <Button size="xs" color="blue" onClick={() => setOrigin(DEFAULT_ORIGIN)}>
+                    Load Hwy 401 Live Corridor
+                  </Button>
+                  <Button size="xs" variant="light" color="teal" onClick={openAddProvider}>
+                    Add Local Shop Here
+                  </Button>
+                </Group>
+              </Group>
+            </Alert>
+          )}
+
+          {/* Interactive Google Map Always Visible on SOS, Providers & Safety Views */}
           {activeTab !== "driver" && (
             <Card shadow="sm" padding="md" radius="md" withBorder>
               <Stack gap="sm">
@@ -379,7 +503,7 @@ export default function App() {
                   <Group gap="xs" wrap="wrap">
                     <Select
                       size="xs"
-                      w={280}
+                      w={290}
                       placeholder="Select Active SOS Request"
                       value={activeSosCode}
                       onChange={(val) => val && handleSelectSosCode(val)}
@@ -415,11 +539,14 @@ export default function App() {
                   safetyResources={safetyData?.resources || []}
                   activeSos={activeSos}
                   showSafetyPins={showSafetyPins}
-                  onPickOrigin={(coords) => setOrigin(coords)}
+                  onPickOrigin={(coords) => {
+                    setOrigin(coords);
+                    setGpsStatus("live");
+                  }}
                   onSelectDropoffMechanic={(mech) => {
                     setSelectedDropoffMechanic(mech);
                     notifications.show({
-                      title: "Drop-Off Mechanic Selected",
+                      title: "Maintenance Destination Selected",
                       message: `${mech.businessName} selected as your tow drop-off.`,
                       color: "green",
                     });
@@ -429,10 +556,10 @@ export default function App() {
             </Card>
           )}
 
-          {/* TAB 1: SOS, LIVE BIDDING & UBER-STYLE LIVE TRACKING */}
+          {/* TAB 1: SOS, LIVE BIDDING (GREEN ON LOCK) & COUNTDOWN TRACKING */}
           {activeTab === "sos" && (
             <Stack gap="md">
-              {/* Uber-Style Live Tracking Card appears automatically when Tow Truck is Locked! */}
+              {/* Live Countdown Timer + Green Committed Tracker appears automatically when Tow Truck is Locked! */}
               <LiveTrackingCard
                 activeSos={activeSos}
                 onTrackingUpdated={(updated) => {
@@ -443,33 +570,41 @@ export default function App() {
                 onOpenReview={openReview}
               />
 
-              {/* Live Competing Bids Board */}
-              <LiveBiddingBoard
-                activeSos={activeSos}
-                bids={bids}
-                onBidLocked={(lockedSos) => {
-                  setActiveSos(lockedSos);
-                  loadSosRequests(lockedSos.sosCode);
-                }}
-                onRefresh={() => activeSosCode && handleSelectSosCode(activeSosCode)}
-              />
+              {/* Live Competing Bids Board — Winning Bid turns BRIGHT GREEN with Countdown Timer! */}
+              <div ref={bidsBoardRef}>
+                <LiveBiddingBoard
+                  activeSos={activeSos}
+                  bids={bids}
+                  onBidLocked={(lockedSos) => {
+                    setActiveSos(lockedSos);
+                    loadSosRequests(lockedSos.sosCode);
+                  }}
+                  onRefresh={() => activeSosCode && handleSelectSosCode(activeSosCode)}
+                />
+              </div>
 
-              {/* Broadcast New Breakdown SOS Form */}
+              {/* Pick Destination (Mr. Lube / Canadian Tire / Costco / Local) & Request Competing Tow Offers */}
               <SosWizardCard
                 origin={origin}
+                gpsStatus={gpsStatus}
                 radiusKm={radiusKm}
                 mechanics={mechanics}
+                allMechanics={allMechanics}
                 user={user}
                 selectedDropoffMechanic={selectedDropoffMechanic}
                 weatherCondition={weatherCondition}
                 hasFamilyWithKids={hasFamilyWithKids}
+                onSelectDropoffMechanic={(mech) => setSelectedDropoffMechanic(mech)}
                 onWeatherChange={setWeatherCondition}
                 onFamilyChange={setHasFamilyWithKids}
-                onSosCreated={(created) => {
+                onSosCreated={(created, initialBids = []) => {
                   setActiveSos(created);
                   setActiveSosCode(created.sosCode);
-                  setBids([]);
+                  setBids(initialBids);
                   loadSosRequests(created.sosCode);
+                  setTimeout(() => {
+                    bidsBoardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }, 150);
                 }}
               />
             </Stack>
@@ -486,8 +621,8 @@ export default function App() {
                 setSelectedDropoffMechanic(mech);
                 setActiveTab("sos");
                 notifications.show({
-                  title: "Drop-Off Mechanic Set!",
-                  message: `${mech.businessName} is pre-filled in your SOS form.`,
+                  title: "Drop-Off Destination Selected!",
+                  message: `${mech.businessName} is pre-selected — click Request Tow Offers to get bids!`,
                   color: "green",
                 });
               }}
@@ -498,16 +633,18 @@ export default function App() {
           {/* TAB 3: FAMILY WITH KIDS & HARSH WINTER SAFETY HUB */}
           {activeTab === "safety" && <FamilySafetyHub safetyData={safetyData} radiusKm={radiusKm} />}
 
-          {/* TAB 4: TOW TRUCK DRIVER & CELL-GPS ROAMING CONSOLE */}
+          {/* TAB 4: TOW TRUCK DRIVER DISPATCH & CELL-GPS CONSOLE */}
           {activeTab === "driver" && (
             <TowDriverConsole
               allProviders={allProviders}
+              allSosList={sosList}
               openSosList={openSosList}
               origin={origin}
               onBidSubmitted={(sosCode) => {
                 loadSosRequests(sosCode);
                 setActiveTab("sos");
               }}
+              onDispatchUpdated={(sosCode) => loadSosRequests(sosCode)}
               onGpsUpdated={() => loadDirectoryAndSafety()}
             />
           )}

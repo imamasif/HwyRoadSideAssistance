@@ -72,6 +72,7 @@ export const listSosQuerySchema = z.object({
       "CANCELLED",
     ])
     .default("ALL"),
+  providerCode: z.string().max(40).optional(),
   lat: z.coerce.number().min(-90).max(90).optional(),
   lng: z.coerce.number().min(-180).max(180).optional(),
   radiusKm: z.coerce.number().min(5).max(300).optional(),

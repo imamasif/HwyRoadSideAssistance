@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Alert,
   Badge,
@@ -13,25 +13,58 @@ import {
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import {
+  IconBellRinging,
   IconCheck,
   IconClock,
   IconGavel,
   IconLock,
   IconPhone,
   IconRadar,
+  IconRefresh,
   IconShieldCheck,
   IconStarFilled,
   IconTruck,
 } from "@tabler/icons-react";
 import { sosApi } from "../api/sosApi.js";
 
+function formatMmSs(totalSec) {
+  const s = Math.max(0, Math.floor(totalSec));
+  const mins = Math.floor(s / 60);
+  const secs = s % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
 export default function LiveBiddingBoard({ activeSos, bids = [], onBidLocked, onRefresh }) {
   const [lockingBidCode, setLockingBidCode] = useState(null);
+  const [requestingOffers, setRequestingOffers] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState(0);
+
+  // Live second-by-second countdown for committed winning bid right inside the green card!
+  useEffect(() => {
+    const targetIso =
+      activeSos?.liveTracking?.estimatedArrivalAt || activeSos?.lockedBid?.estimatedArrivalAt;
+    if (!targetIso || activeSos?.status === "OPEN_FOR_BIDS" || activeSos?.status === "COMPLETED") {
+      setSecondsLeft(0);
+      return;
+    }
+    const updateTick = () => {
+      const diff = Math.max(0, Math.round((new Date(targetIso).getTime() - Date.now()) / 1000));
+      setSecondsLeft(diff);
+    };
+    updateTick();
+    const id = setInterval(updateTick, 1000);
+    return () => clearInterval(id);
+  }, [
+    activeSos?.liveTracking?.estimatedArrivalAt,
+    activeSos?.lockedBid?.estimatedArrivalAt,
+    activeSos?.status,
+  ]);
 
   if (!activeSos) {
     return (
-      <Alert color="blue" title="No Active SOS Selected">
-        Broadcast a breakdown SOS or select an active highway request to compare live tow truck bids.
+      <Alert color="blue" title="Ready for Tow Offers">
+        Choose your maintenance destination below (Mr. Lube, Canadian Tire, Costco, or local mechanic) and click{" "}
+        <b>Request Tow Offers</b> to receive competing bids from nearby tow trucks.
       </Alert>
     );
   }
@@ -45,9 +78,9 @@ export default function LiveBiddingBoard({ activeSos, bids = [], onBidLocked, on
     try {
       const res = await sosApi.commitBid(bid.bidCode);
       notifications.show({
-        title: "Tow Truck Locked & Dispatched!",
-        message: `${bid.providerName} is now en route. Live Uber-style GPS tracking is active on the map!`,
-        color: "teal",
+        title: "Tow Truck Locked (GREEN) & Dispatch Notified!",
+        message: `${bid.providerName} has been notified they won your bid! Arrival countdown timer (${bid.etaMinutes}:00) is now running live.`,
+        color: "green",
       });
       if (onBidLocked) onBidLocked(res.sos);
     } catch (err) {
@@ -57,45 +90,76 @@ export default function LiveBiddingBoard({ activeSos, bids = [], onBidLocked, on
     }
   }
 
+  async function handleRequestMoreOffers() {
+    setRequestingOffers(true);
+    try {
+      await sosApi.requestNearbyOffers(activeSos.sosCode);
+      if (onRefresh) onRefresh();
+    } catch (err) {
+      notifications.show({ title: "Offer refresh failed", message: err.message, color: "red" });
+    } finally {
+      setRequestingOffers(false);
+    }
+  }
+
   return (
     <Card shadow="sm" padding="md" radius="md" withBorder>
       <Stack gap="sm">
         <Group justify="space-between" wrap="wrap">
           <Group gap="xs">
-            <IconGavel size={22} color="#1971c2" />
+            <IconGavel size={22} color={isLocked ? "#2b8a3e" : "#1971c2"} />
             <div>
               <Text fw={800} size="md">
-                Live Tow Truck Bids for {activeSos.sosCode}
+                Step 3: Compare Tow Truck Bids & Commit Winner ({activeSos.sosCode})
               </Text>
               <Text size="xs" c="dimmed">
                 {activeSos.vehicle.year} {activeSos.vehicle.color} {activeSos.vehicle.make}{" "}
-                {activeSos.vehicle.model} ({activeSos.vehicle.drivetrain}) • Tow Distance:{" "}
+                {activeSos.vehicle.model} ({activeSos.vehicle.drivetrain}) • Tow Route:{" "}
                 <b>{activeSos.towDistanceKm} km</b> → {activeSos.dropoff.mechanicName || activeSos.dropoff.address}
               </Text>
             </div>
           </Group>
 
           <Group gap="xs">
-            <Badge color={isLocked ? "teal" : "orange"} size="lg" variant="light">
-              {isLocked ? `LOCKED: ${activeSos.status.replaceAll("_", " ")}` : `${bids.length} LIVE BIDS`}
+            <Badge color={isLocked ? "green" : "orange"} size="lg" variant={isLocked ? "filled" : "light"}>
+              {isLocked ? `✅ COMMITTED & LOCKED` : `${bids.length} COMPETING BIDS`}
             </Badge>
+            {!isLocked && bids.length < 3 && (
+              <Button
+                size="xs"
+                variant="light"
+                color="blue"
+                loading={requestingOffers}
+                onClick={handleRequestMoreOffers}
+              >
+                Get Nearby Offers
+              </Button>
+            )}
             {onRefresh && (
-              <Button size="xs" variant="default" onClick={onRefresh}>
-                Refresh Bids
+              <Button size="xs" variant="default" leftSection={<IconRefresh size={13} />} onClick={onRefresh}>
+                Refresh
               </Button>
             )}
           </Group>
         </Group>
 
         {bids.length === 0 ? (
-          <Alert color="yellow" title="Waiting for Nearby Tow Trucks to Bid">
-            Running tow trucks within {activeSos.searchRadiusKm} km can see your SOS now. Switch to the{" "}
-            <b>Tow Driver Console</b> tab to submit a live competing bid right away!
+          <Alert color="yellow" title="Waiting for Nearby Tow Truck Bids">
+            <Group justify="space-between" wrap="wrap" gap="xs">
+              <Text size="sm">
+                Click <b>Get Nearby Offers</b> to pull live bids from running tow trucks in range, or submit a manual bid in{" "}
+                <b>Tow Driver Console</b>.
+              </Text>
+              <Button size="xs" color="blue" loading={requestingOffers} onClick={handleRequestMoreOffers}>
+                Get Nearby Tow Offers Now
+              </Button>
+            </Group>
           </Alert>
         ) : (
           <SimpleGrid cols={{ base: 1, md: 2, lg: 3 }} spacing="sm">
             {bids.map((bid) => {
-              const isWinner = bid.status === "ACCEPTED";
+              const isWinner = bid.status === "ACCEPTED" || activeSos.lockedBid?.bidCode === bid.bidCode;
+              const isNotSelected = isLocked && !isWinner;
               const isLowest = bid.bidPrice === lowestPrice;
               const isFastest = bid.etaMinutes === fastestEta;
               const isRoaming = bid.towStartLocation?.locationSource === "CELL_GPS_ROAMING";
@@ -103,20 +167,48 @@ export default function LiveBiddingBoard({ activeSos, bids = [], onBidLocked, on
               return (
                 <Paper
                   key={bid.bidCode}
-                  p="md"
+                  p={0}
                   radius="md"
                   withBorder
                   style={{
-                    borderColor: isWinner ? "#099268" : isLowest ? "#1971c2" : undefined,
-                    borderWidth: isWinner ? 2 : 1,
+                    overflow: "hidden",
+                    borderColor: isWinner ? "#2b8a3e" : isLowest ? "#1971c2" : "#dee2e6",
+                    borderWidth: isWinner ? 3 : 1,
                     background: isWinner ? "#ebfbee" : "#ffffff",
+                    opacity: isNotSelected ? 0.55 : 1,
+                    boxShadow: isWinner ? "0 8px 24px rgba(43, 138, 62, 0.25)" : undefined,
                   }}
                 >
-                  <Stack gap={8} justify="space-between" h="100%">
+                  {/* BRIGHT GREEN HEADER STRIP WHEN COMMITTED & LOCKED */}
+                  {isWinner && (
+                    <div
+                      style={{
+                        background: "linear-gradient(90deg, #2b8a3e 0%, #37b24d 100%)",
+                        color: "#ffffff",
+                        padding: "8px 12px",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                      }}
+                    >
+                      <Group gap={6} wrap="nowrap">
+                        <IconCheck size={16} stroke={3} />
+                        <Text size="xs" fw={900} tt="uppercase">
+                          COMMITTED & LOCKED — DRIVER NOTIFIED
+                        </Text>
+                      </Group>
+                      <Badge color="dark" variant="filled" size="sm">
+                        ⏱ {activeSos.status === "COMPLETED" ? "DONE" : formatMmSs(secondsLeft)}
+                      </Badge>
+                    </div>
+                  )}
+
+                  <Stack gap={8} justify="space-between" p="md" style={{ minHeight: isWinner ? 230 : 250 }}>
                     <Stack gap={6}>
                       <Group justify="space-between" align="flex-start" wrap="nowrap">
                         <div>
-                          <Text fw={800} size="sm" lh={1.25}>
+                          <Text fw={800} size="sm" lh={1.25} c={isWinner ? "green.9" : "dark"}>
                             {bid.providerName}
                           </Text>
                           <Text size="xs" c="dimmed">
@@ -124,19 +216,21 @@ export default function LiveBiddingBoard({ activeSos, bids = [], onBidLocked, on
                           </Text>
                         </div>
                         <div style={{ textAlign: "right" }}>
-                          <Text fw={900} size="xl" c="blue.8" lh={1}>
+                          <Text fw={900} size="xl" c={isWinner ? "green.8" : "blue.8"} lh={1}>
                             ${bid.bidPrice.toFixed(0)}
                           </Text>
                           <Text size="xs" c="dimmed">
-                            CAD flat bid
+                            CAD locked bid
                           </Text>
                         </div>
                       </Group>
 
                       <Group gap={5} wrap="wrap">
                         {isWinner && (
-                          <Badge color="teal" leftSection={<IconCheck size={11} />}>
-                            LOCKED & EN ROUTE
+                          <Badge color="green" variant="filled" leftSection={<IconBellRinging size={11} />}>
+                            {activeSos.lockedBid?.driverAcknowledged
+                              ? "DRIVER CONFIRMED ON WAY"
+                              : "DISPATCH ALERT SENT TO DRIVER"}
                           </Badge>
                         )}
                         {isLowest && !isWinner && (
@@ -144,7 +238,7 @@ export default function LiveBiddingBoard({ activeSos, bids = [], onBidLocked, on
                             Lowest Price
                           </Badge>
                         )}
-                        {isFastest && (
+                        {isFastest && !isWinner && (
                           <Badge color="green" variant="light" leftSection={<IconClock size={11} />}>
                             Fastest ({bid.etaMinutes} min)
                           </Badge>
@@ -169,20 +263,20 @@ export default function LiveBiddingBoard({ activeSos, bids = [], onBidLocked, on
                         <Badge size="xs" variant="outline" color="dark">
                           {bid.distanceToPickupKm} km away
                         </Badge>
-                        <Badge size="xs" variant="outline" color="cyan">
+                        <Badge size="xs" variant="outline" color={isWinner ? "green" : "cyan"}>
                           ETA ~{bid.etaMinutes} mins
                         </Badge>
                         <Badge size="xs" variant="outline" color="orange">
-                          {bid.includesWarmCabSeats} Heated Cab Seats
+                          {bid.includesWarmCabSeats} Heated Seats
                         </Badge>
                         {bid.includesWinch && (
                           <Badge size="xs" variant="outline" color="indigo">
-                            Snow Winch Included
+                            Winch Included
                           </Badge>
                         )}
                         {bid.acceptsCaaReimbursement && (
                           <Badge size="xs" variant="light" color="teal" leftSection={<IconShieldCheck size={10} />}>
-                            CAA/Card Claim Ready
+                            CAA/Card Ready
                           </Badge>
                         )}
                       </Group>
@@ -199,6 +293,7 @@ export default function LiveBiddingBoard({ activeSos, bids = [], onBidLocked, on
                         component="a"
                         href={`tel:${bid.driverPhone}`}
                         size="xs"
+                        color={isWinner ? "green" : "blue"}
                         variant="light"
                         leftSection={<IconPhone size={13} />}
                       >
@@ -206,7 +301,7 @@ export default function LiveBiddingBoard({ activeSos, bids = [], onBidLocked, on
                       </Button>
                       <Button
                         size="xs"
-                        color={isWinner ? "teal" : "blue"}
+                        color={isWinner ? "green" : "blue"}
                         disabled={isLocked}
                         loading={lockingBidCode === bid.bidCode}
                         leftSection={isWinner ? <IconCheck size={14} /> : <IconLock size={14} />}
@@ -214,10 +309,10 @@ export default function LiveBiddingBoard({ activeSos, bids = [], onBidLocked, on
                         style={{ flex: 1 }}
                       >
                         {isWinner
-                          ? "Committed & Tracking Live"
+                          ? "Locked (Green) — Timer Active"
                           : isLocked
-                            ? "Closed"
-                            : "Commit & Lock This Tow"}
+                            ? "Not Selected"
+                            : "Choose & Lock This Tow"}
                       </Button>
                     </Group>
                   </Stack>

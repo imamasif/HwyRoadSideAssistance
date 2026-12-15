@@ -71,7 +71,87 @@ export const bidUseCase = {
   },
 
   /**
-   * Motorist selects a bid -> atomically locks SOS + rejects other bids + activates live Uber-style tracking!
+   * Requests instant competitive bids from nearest available / cell-GPS roaming tow trucks
+   * within the motorist's selected circumference based on pickup -> drop-off distance.
+   */
+  async requestNearbyOffers(sosCode) {
+    const sos = await sosRepository.findByCode(sosCode);
+    if (!sos) throw new NotFoundError(`SOS request ${sosCode} not found`);
+    if (sos.status !== "OPEN_FOR_BIDS") {
+      const existing = await bidRepository.findBySosCode(sosCode);
+      return buildBidListResponse(sosCode, existing.map(mapBidToDto));
+    }
+
+    const existingBids = await bidRepository.findBySosCode(sosCode);
+    const alreadyBidCodes = new Set(existingBids.map((b) => b.providerCode));
+
+    const allTowDocs = await providerRepository.findAll({
+      type: { $in: ["TOW_TRUCK", "ROADSIDE_TECH"] },
+      isAvailable: true,
+    });
+
+    const candidates = allTowDocs
+      .filter((p) => !alreadyBidCodes.has(p.providerCode))
+      .map((p) => {
+        const eff = getEffectiveCoordinates(p);
+        const distToPickup = haversineKm(eff.lat, eff.lng, sos.pickup.lat, sos.pickup.lng);
+        return { p, eff, distToPickup };
+      })
+      .sort((a, b) => a.distToPickup - b.distToPickup);
+
+    // Pick up to 3 closest trucks inside circumference (or fallback to 3 closest trucks if user is in another city!)
+    const inRadius = candidates.filter((c) => c.distToPickup <= (sos.searchRadiusKm || 100));
+    const chosen = (inRadius.length ? inRadius : candidates).slice(0, 3);
+
+    const towKm = Math.max(2, Number(sos.towDistanceKm || 12));
+    for (let idx = 0; idx < chosen.length; idx += 1) {
+      const { p, eff, distToPickup } = chosen[idx];
+      // If user is testing from a far-away real GPS, place simulated approach cleanly within 7-19 km
+      const realisticApproachKm = distToPickup > 250 ? Number((7.5 + idx * 4.2).toFixed(1)) : distToPickup;
+      const startLat =
+        distToPickup > 250 ? Number((sos.pickup.lat + (idx === 0 ? 0.055 : idx === 1 ? -0.048 : 0.072)).toFixed(5)) : eff.lat;
+      const startLng =
+        distToPickup > 250 ? Number((sos.pickup.lng + (idx === 0 ? -0.062 : idx === 1 ? 0.085 : 0.044)).toFixed(5)) : eff.lng;
+
+      const baseHook = Number(p.baseHookFee || 75);
+      const perKm = Number(p.perKmRate || 2.8);
+      const winterBonus = sos.weatherCondition === "BLIZZARD_BLACK_ICE" ? 18 : sos.weatherCondition === "SNOW_WINDY" ? 8 : 0;
+      const bidPrice = Number((baseHook + towKm * perKm + winterBonus).toFixed(0));
+      const etaMinutes = estimateDriveMinutes(realisticApproachKm, 72, sos.weatherCondition);
+      const bidCode = `BID-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+
+      await bidRepository.create({
+        bidCode,
+        sosCode: sos.sosCode,
+        providerCode: p.providerCode,
+        providerName: p.businessName,
+        driverName: p.contactName,
+        driverPhone: p.phone,
+        providerRating: p.rating,
+        truckType: p.truckType || "Flatbed Tow Truck",
+        truckPlate: p.truckPlate || "",
+        towStartLocation: {
+          lat: startLat,
+          lng: startLng,
+          locationSource: eff.locationSource,
+        },
+        distanceToPickupKm: realisticApproachKm,
+        bidPrice,
+        etaMinutes,
+        includesWinch: idx === 0 || sos.issueType === "SNOW_DITCH_WINCH",
+        includesWarmCabSeats: idx === 0 ? 4 : idx === 1 ? 3 : 2,
+        acceptsCaaReimbursement: Boolean(p.acceptsCaaAaa),
+        notes: `Ready to tow your ${sos.vehicle.color} ${sos.vehicle.make} ${sos.vehicle.model} directly to ${sos.dropoff.mechanicName || sos.dropoff.address}. Flat price guaranteed!`,
+        status: "PENDING",
+      });
+    }
+
+    const updatedBids = await bidRepository.findBySosCode(sosCode);
+    return buildBidListResponse(sosCode, updatedBids.map(mapBidToDto));
+  },
+
+  /**
+   * Motorist selects a bid -> atomically locks SOS + rejects other bids + starts live countdown timer & notifies winning tow truck!
    */
   async commitAndLockBid(bidCode) {
     const bid = await bidRepository.findByCode(bidCode);
@@ -87,6 +167,8 @@ export const bidUseCase = {
     const startLng = bid.towStartLocation.lng;
     const distanceRemainingKm = haversineKm(startLat, startLng, sos.pickup.lat, sos.pickup.lng);
     const etaMinutes = bid.etaMinutes || estimateDriveMinutes(distanceRemainingKm, 74, sos.weatherCondition);
+    const now = new Date();
+    const estimatedArrivalAt = new Date(now.getTime() + etaMinutes * 60000);
 
     const lockedBidData = {
       bidCode: bid.bidCode,
@@ -98,7 +180,11 @@ export const bidUseCase = {
       truckPlate: bid.truckPlate,
       bidPrice: bid.bidPrice,
       etaMinutes,
-      lockedAt: new Date(),
+      lockedAt: now,
+      estimatedArrivalAt,
+      driverNotifiedAt: now,
+      driverAcknowledged: false,
+      driverAcknowledgedAt: null,
     };
 
     const initialTracking = {
@@ -116,9 +202,10 @@ export const bidUseCase = {
       progressPct: 6,
       distanceRemainingKm,
       etaMinutes,
+      estimatedArrivalAt,
       estimatedArrivalClock: formatArrivalClock(etaMinutes),
       locationSource: bid.towStartLocation.locationSource || "CELL_GPS_LIVE",
-      lastUpdatedAt: new Date(),
+      lastUpdatedAt: now,
     };
 
     const updatedSos = await sosRepository.atomicLockBid(sos.sosCode, lockedBidData, initialTracking);

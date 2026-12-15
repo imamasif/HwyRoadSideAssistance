@@ -19,6 +19,15 @@ export const bidController = {
     }
   },
 
+  async requestOffers(req, res, next) {
+    try {
+      const result = await bidUseCase.requestNearbyOffers(req.params.sosCode);
+      res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async commit(req, res, next) {
     try {
       const result = await bidUseCase.commitAndLockBid(req.params.bidCode);

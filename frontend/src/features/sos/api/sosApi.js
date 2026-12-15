@@ -21,6 +21,11 @@ export const sosApi = {
     return data;
   },
 
+  async requestNearbyOffers(sosCode) {
+    const { data } = await httpClient.post(`/bids/sos/${sosCode}/request-offers`);
+    return data;
+  },
+
   async submitBid(payload) {
     const { data } = await httpClient.post("/bids", payload);
     return data;
@@ -28,6 +33,11 @@ export const sosApi = {
 
   async commitBid(bidCode) {
     const { data } = await httpClient.post(`/bids/${bidCode}/commit`);
+    return data;
+  },
+
+  async driverAcknowledge(sosCode) {
+    const { data } = await httpClient.post(`/sos/${sosCode}/driver-acknowledge`);
     return data;
   },
 

@@ -15,6 +15,7 @@ import { providersApi } from "../api/providersApi.js";
 
 const MECHANIC_BRANDS = [
   "Canadian Tire Auto Service",
+  "Mr. Lube + Tires",
   "Costco Tire Centre",
   "Midas Auto Service",
   "Active Green+Ross",

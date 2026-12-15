@@ -8,7 +8,9 @@ import {
   Grid,
   Group,
   NumberInput,
+  Paper,
   Select,
+  SimpleGrid,
   Stack,
   Switch,
   Text,
@@ -16,7 +18,15 @@ import {
   TextInput,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconAlertTriangle, IconCarCrash, IconSnowflake, IconUsers } from "@tabler/icons-react";
+import {
+  IconAlertTriangle,
+  IconCarCrash,
+  IconCheck,
+  IconMapPin,
+  IconSnowflake,
+  IconTool,
+  IconUsers,
+} from "@tabler/icons-react";
 import { sosApi } from "../api/sosApi.js";
 
 const ISSUE_OPTIONS = [
@@ -50,17 +60,22 @@ const COVERAGE_OPTIONS = [
 
 export default function SosWizardCard({
   origin,
+  gpsStatus = "demo",
   radiusKm,
   mechanics = [],
+  allMechanics = [],
   user,
   selectedDropoffMechanic,
   weatherCondition,
   hasFamilyWithKids,
+  onSelectDropoffMechanic,
   onWeatherChange,
   onFamilyChange,
   onSosCreated,
 }) {
   const [submitting, setSubmitting] = useState(false);
+  const displayedMechanics = mechanics.length ? mechanics : allMechanics;
+
   const [form, setForm] = useState({
     motoristName: user?.fullName || "Sarah Patel",
     motoristPhone: user?.phone || "416-555-0192",
@@ -73,14 +88,14 @@ export default function SosWizardCard({
     drivetrain: "AWD",
     vehicleNotes: "AWD vehicle — flatbed or AWD dollies needed.",
     issueType: "ENGINE_FAILURE",
-    issueDescription: "Car stalled on countryside highway shoulder. Hazards ON.",
-    pickupAddress: "Hwy 401 Westbound Shoulder near Exit 299 (Rockwood / Guelph)",
-    highwayNote: "Right shoulder near mile marker, hazard lights flashing",
-    dropoffMechanicCode: mechanics[0]?.providerCode || "MECH-CT01",
-    customDropoffAddress: "10 Woodlawn Rd E, Guelph, ON",
+    issueDescription: "Car stalled while driving — need tow to maintenance shop.",
+    pickupAddress: "My Live GPS Breakdown Location",
+    highwayNote: "Hazard lights flashing on shoulder",
+    dropoffMechanicCode: displayedMechanics[0]?.providerCode || "MECH-MRLB1",
+    customDropoffAddress: "355 Speedvale Ave E, Guelph, ON",
     kidsCount: 2,
-    coverageProvider: user?.caaOrCardClub || "CAA",
-    membershipId: user?.membershipNumber || "",
+    coverageProvider: "CAA",
+    membershipId: "",
   });
 
   useEffect(() => {
@@ -90,8 +105,22 @@ export default function SosWizardCard({
         dropoffMechanicCode: selectedDropoffMechanic.providerCode,
         customDropoffAddress: `${selectedDropoffMechanic.address}, ${selectedDropoffMechanic.city}`,
       }));
+    } else if (displayedMechanics.length && !displayedMechanics.some((m) => m.providerCode === form.dropoffMechanicCode) && form.dropoffMechanicCode !== "CUSTOM") {
+      setForm((prev) => ({
+        ...prev,
+        dropoffMechanicCode: displayedMechanics[0].providerCode,
+      }));
     }
-  }, [selectedDropoffMechanic]);
+  }, [selectedDropoffMechanic, displayedMechanics.length]);
+
+  useEffect(() => {
+    if (gpsStatus === "live") {
+      setForm((prev) => ({
+        ...prev,
+        pickupAddress: `Live GPS (${origin.lat.toFixed(4)}, ${origin.lng.toFixed(4)})`,
+      }));
+    }
+  }, [origin.lat, origin.lng, gpsStatus]);
 
   useEffect(() => {
     if (user) {
@@ -109,18 +138,18 @@ export default function SosWizardCard({
   }, [user]);
 
   const mechanicSelectData = [
-    ...mechanics.map((m) => ({
+    ...displayedMechanics.map((m) => ({
       value: m.providerCode,
-      label: `${m.businessName} (${m.distanceKm ?? "?"} km • ${m.brandChain})`,
+      label: `${m.businessName} (${m.distanceKm != null ? `${m.distanceKm} km` : m.city} • ${m.brandChain})`,
     })),
-    { value: "CUSTOM", label: "Custom Home / Other Address" },
+    { value: "CUSTOM", label: "Custom Maintenance / Home Drop-Off Address" },
   ];
 
   async function handleSubmit(e) {
     e.preventDefault();
     setSubmitting(true);
     try {
-      const chosenMech = mechanics.find((m) => m.providerCode === form.dropoffMechanicCode);
+      const chosenMech = displayedMechanics.find((m) => m.providerCode === form.dropoffMechanicCode);
       const dropoff = chosenMech
         ? {
             lat: chosenMech.homeLocation.lat,
@@ -130,14 +159,14 @@ export default function SosWizardCard({
             mechanicName: chosenMech.businessName,
           }
         : {
-            lat: Number((origin.lat + 0.05).toFixed(5)),
-            lng: Number((origin.lng - 0.1).toFixed(5)),
+            lat: Number((origin.lat + 0.045).toFixed(5)),
+            lng: Number((origin.lng - 0.065).toFixed(5)),
             address: form.customDropoffAddress || "Nearest Repair Shop",
             mechanicCode: "",
-            mechanicName: "Custom Drop-Off",
+            mechanicName: form.customDropoffAddress || "Custom Drop-Off",
           };
 
-      const res = await sosApi.create({
+      const createdRes = await sosApi.create({
         motoristName: form.motoristName,
         motoristPhone: form.motoristPhone,
         motoristEmail: form.motoristEmail,
@@ -169,14 +198,24 @@ export default function SosWizardCard({
         },
       });
 
+      // Immediately request competing price offers from nearest running / roaming tow trucks!
+      let bids = [];
+      try {
+        const offerRes = await sosApi.requestNearbyOffers(createdRes.sos.sosCode);
+        bids = offerRes.bids || [];
+      } catch (_offerErr) {
+        bids = [];
+      }
+
       notifications.show({
-        title: `SOS Broadcasted (${res.sos.sosCode})`,
-        message: `All running tow trucks within ${radiusKm} km can now see your vehicle and submit live bids!`,
-        color: "red",
+        title: `Tow Offers Received (${createdRes.sos.sosCode})`,
+        message: `${bids.length} nearby tow truck offers are ready for your route to ${dropoff.mechanicName}! Choose one to lock it green and start the countdown timer.`,
+        color: "teal",
       });
-      if (onSosCreated) onSosCreated(res.sos);
+
+      if (onSosCreated) onSosCreated(createdRes.sos, bids);
     } catch (err) {
-      notifications.show({ title: "Could not broadcast SOS", message: err.message, color: "red" });
+      notifications.show({ title: "Could not request tow offers", message: err.message, color: "red" });
     } finally {
       setSubmitting(false);
     }
@@ -185,23 +224,137 @@ export default function SosWizardCard({
   return (
     <Card shadow="sm" padding="md" radius="md" withBorder>
       <form onSubmit={handleSubmit}>
-        <Stack gap="sm">
+        <Stack gap="md">
           <Group justify="space-between" wrap="wrap">
             <Group gap="xs">
-              <IconCarCrash size={22} color="#e03131" />
+              <IconCarCrash size={24} color="#e03131" />
               <div>
                 <Text fw={800} size="md">
-                  Broadcast Breakdown SOS to Tow Trucks ({radiusKm} km)
+                  Step 1 & 2: Pick Where to Tow Your Car & Request Competing Tow Bids
                 </Text>
                 <Text size="xs" c="dimmed">
-                  Share your exact vehicle details & drop-off mechanic so nearby & roaming tow trucks bid immediately.
+                  Choose any nearby mechanic (Mr. Lube + Tires, Canadian Tire, Costco, Midas, or local 24/7 shop) and get instant tow truck price offers.
                 </Text>
               </div>
             </Group>
             <Badge color="red" variant="filled">
-              24/7 LIVE DISPATCH
+              24/7 LIVE OFFERS
             </Badge>
           </Group>
+
+          {/* Visual Quick-Pick Nearest Maintenance Shops (Mr. Lube, Canadian Tire, Costco, Midas, 24/7) */}
+          <div>
+            <Text size="xs" fw={800} c="blue.9" mb={6}>
+              <IconTool size={14} style={{ verticalAlign: "middle", marginRight: 4 }} />
+              CHOOSE YOUR MAINTENANCE DESTINATION (NEAREST OPTIONS WITHIN {radiusKm} KM):
+            </Text>
+            <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="xs">
+              {displayedMechanics.slice(0, 6).map((m) => {
+                const isSelected = form.dropoffMechanicCode === m.providerCode;
+                return (
+                  <Paper
+                    key={m.providerCode}
+                    p="sm"
+                    radius="md"
+                    withBorder
+                    onClick={() => {
+                      setForm((prev) => ({
+                        ...prev,
+                        dropoffMechanicCode: m.providerCode,
+                        customDropoffAddress: `${m.address}, ${m.city}`,
+                      }));
+                      if (onSelectDropoffMechanic) onSelectDropoffMechanic(m);
+                    }}
+                    style={{
+                      cursor: "pointer",
+                      borderColor: isSelected ? "#2b8a3e" : "#dee2e6",
+                      borderWidth: isSelected ? 2.5 : 1,
+                      background: isSelected ? "#ebfbee" : "#ffffff",
+                      transition: "all 140ms ease",
+                    }}
+                  >
+                    <Group justify="space-between" align="flex-start" wrap="nowrap" gap={6}>
+                      <div>
+                        <Group gap={5} wrap="wrap">
+                          <Badge
+                            size="xs"
+                            color={
+                              m.brandChain.includes("Mr. Lube")
+                                ? "yellow"
+                                : m.brandChain.includes("Canadian Tire")
+                                  ? "red"
+                                  : m.brandChain.includes("Costco")
+                                    ? "blue"
+                                    : "orange"
+                            }
+                            variant="filled"
+                          >
+                            {m.brandChain}
+                          </Badge>
+                          {m.is24Hours && (
+                            <Badge size="xs" color="green" variant="light">
+                              24/7
+                            </Badge>
+                          )}
+                        </Group>
+                        <Text fw={800} size="xs" mt={4} lh={1.3}>
+                          {m.businessName}
+                        </Text>
+                        <Text size="xs" c="dimmed">
+                          {m.address}, {m.city}
+                        </Text>
+                      </div>
+                      <div style={{ textAlign: "right", flexShrink: 0 }}>
+                        {m.distanceKm != null && (
+                          <Badge color={isSelected ? "green" : "gray"} variant="light" size="sm">
+                            {m.distanceKm} km
+                          </Badge>
+                        )}
+                        {isSelected && (
+                          <Text size="xs" fw={800} c="green.8" mt={4}>
+                            <IconCheck size={12} style={{ verticalAlign: "middle" }} /> Chosen
+                          </Text>
+                        )}
+                      </div>
+                    </Group>
+                  </Paper>
+                );
+              })}
+            </SimpleGrid>
+          </div>
+
+          <Grid gutter="xs">
+            <Grid.Col span={{ base: 12, sm: 6 }}>
+              <TextInput
+                label="Your Pickup Location (Live GPS)"
+                leftSection={<IconMapPin size={15} color="#e03131" />}
+                required
+                value={form.pickupAddress}
+                onChange={(e) => setForm({ ...form, pickupAddress: e.target.value })}
+              />
+            </Grid.Col>
+            <Grid.Col span={{ base: 12, sm: 6 }}>
+              <Select
+                label="Or Choose Any Other Destination / Custom Address"
+                data={mechanicSelectData}
+                value={form.dropoffMechanicCode}
+                onChange={(val) => setForm({ ...form, dropoffMechanicCode: val || "CUSTOM" })}
+                searchable
+              />
+            </Grid.Col>
+            {form.dropoffMechanicCode === "CUSTOM" && (
+              <Grid.Col span={12}>
+                <TextInput
+                  label="Custom Drop-Off Address (Home / Dealership / Preferred Mechanic)"
+                  required
+                  value={form.customDropoffAddress}
+                  onChange={(e) => setForm({ ...form, customDropoffAddress: e.target.value })}
+                />
+              </Grid.Col>
+            )}
+          </Grid>
+
+          <Divider label="Driver & Vehicle Details (Sent to Bidding Tow Trucks)" labelPosition="left" />
 
           <Grid gutter="xs">
             <Grid.Col span={{ base: 12, sm: 6 }}>
@@ -214,21 +367,15 @@ export default function SosWizardCard({
             </Grid.Col>
             <Grid.Col span={{ base: 12, sm: 6 }}>
               <TextInput
-                label="Cell Phone (For Tow Driver Call/SMS)"
+                label="Cell Phone (So Chosen Tow Driver Can Call)"
                 required
                 value={form.motoristPhone}
                 onChange={(e) => setForm({ ...form, motoristPhone: e.target.value })}
               />
             </Grid.Col>
-          </Grid>
-
-          <Divider label="Vehicle Details (So Tow Driver Brings the Right Truck)" labelPosition="left" />
-
-          <Grid gutter="xs">
             <Grid.Col span={{ base: 6, sm: 3 }}>
               <TextInput
                 label="Make"
-                placeholder="Honda, Ford..."
                 required
                 value={form.make}
                 onChange={(e) => setForm({ ...form, make: e.target.value })}
@@ -237,7 +384,6 @@ export default function SosWizardCard({
             <Grid.Col span={{ base: 6, sm: 3 }}>
               <TextInput
                 label="Model"
-                placeholder="CR-V, F-150..."
                 required
                 value={form.model}
                 onChange={(e) => setForm({ ...form, model: e.target.value })}
@@ -255,7 +401,6 @@ export default function SosWizardCard({
             <Grid.Col span={{ base: 4, sm: 2 }}>
               <TextInput
                 label="Color"
-                placeholder="White, Blue..."
                 required
                 value={form.color}
                 onChange={(e) => setForm({ ...form, color: e.target.value })}
@@ -276,7 +421,7 @@ export default function SosWizardCard({
                 onChange={(e) => setForm({ ...form, licensePlate: e.target.value.toUpperCase() })}
               />
             </Grid.Col>
-            <Grid.Col span={{ base: 12, sm: 8 }}>
+            <Grid.Col span={{ base: 12, sm: 4 }}>
               <Select
                 label="Breakdown Problem"
                 data={ISSUE_OPTIONS}
@@ -284,52 +429,29 @@ export default function SosWizardCard({
                 onChange={(val) => setForm({ ...form, issueType: val || "ENGINE_FAILURE" })}
               />
             </Grid.Col>
-          </Grid>
-
-          <Divider label="Pickup, Drop-Off Mechanic & CAA / Card Coverage" labelPosition="left" />
-
-          <Grid gutter="xs">
-            <Grid.Col span={{ base: 12, sm: 6 }}>
-              <TextInput
-                label="Pickup Location / Highway Landmark"
-                required
-                value={form.pickupAddress}
-                onChange={(e) => setForm({ ...form, pickupAddress: e.target.value })}
+            <Grid.Col span={{ base: 12, sm: 4 }}>
+              <Select
+                label="Weather / Road Condition"
+                leftSection={<IconSnowflake size={15} />}
+                data={WEATHER_OPTIONS}
+                value={weatherCondition}
+                onChange={(val) => onWeatherChange && onWeatherChange(val || "CLEAR")}
               />
             </Grid.Col>
             <Grid.Col span={{ base: 12, sm: 6 }}>
               <Select
-                label="Choose Drop-Off Mechanic (Canadian Tire / Costco / Local)"
-                data={mechanicSelectData}
-                value={form.dropoffMechanicCode}
-                onChange={(val) => setForm({ ...form, dropoffMechanicCode: val || "CUSTOM" })}
-                searchable
-              />
-            </Grid.Col>
-            {form.dropoffMechanicCode === "CUSTOM" && (
-              <Grid.Col span={12}>
-                <TextInput
-                  label="Custom Drop-Off Address"
-                  value={form.customDropoffAddress}
-                  onChange={(e) => setForm({ ...form, customDropoffAddress: e.target.value })}
-                />
-              </Grid.Col>
-            )}
-            <Grid.Col span={{ base: 12, sm: 6 }}>
-              <Select
-                label="CAA / AAA / Credit Card Roadside Benefit"
+                label="CAA / AAA / Credit Card Roadside Plan"
                 data={COVERAGE_OPTIONS}
                 value={form.coverageProvider}
                 onChange={(val) => setForm({ ...form, coverageProvider: val || "NONE" })}
               />
             </Grid.Col>
             <Grid.Col span={{ base: 12, sm: 6 }}>
-              <Select
-                label="Current Weather & Road Condition"
-                leftSection={<IconSnowflake size={15} />}
-                data={WEATHER_OPTIONS}
-                value={weatherCondition}
-                onChange={(val) => onWeatherChange && onWeatherChange(val || "CLEAR")}
+              <Textarea
+                label="Quick Notes for Tow Driver"
+                minRows={1}
+                value={form.issueDescription}
+                onChange={(e) => setForm({ ...form, issueDescription: e.target.value })}
               />
             </Grid.Col>
           </Grid>
@@ -342,7 +464,7 @@ export default function SosWizardCard({
           >
             <Group justify="space-between" wrap="wrap" gap="xs">
               <Switch
-                label="Yes — I have family / small kids in the vehicle (Prioritize Uber, Motels, Heated Crew-Cab Tows & Free Shelters)"
+                label="Yes — Prioritize Heated Crew-Cab Tows, Uber, Motels & Free Shelters"
                 checked={hasFamilyWithKids}
                 onChange={(e) => onFamilyChange && onFamilyChange(e.currentTarget.checked)}
                 fw={600}
@@ -350,7 +472,7 @@ export default function SosWizardCard({
               {hasFamilyWithKids && (
                 <NumberInput
                   size="xs"
-                  w={110}
+                  w={105}
                   label="Kids count"
                   min={1}
                   max={10}
@@ -361,22 +483,15 @@ export default function SosWizardCard({
             </Group>
           </Alert>
 
-          <Textarea
-            label="Extra Notes for Tow Truck Driver (e.g., snow depth, shoulder clearance)"
-            minRows={2}
-            value={form.issueDescription}
-            onChange={(e) => setForm({ ...form, issueDescription: e.target.value })}
-          />
-
           <Button
             type="submit"
             color="red"
-            size="md"
+            size="lg"
             loading={submitting}
-            leftSection={<IconAlertTriangle size={18} />}
+            leftSection={<IconAlertTriangle size={20} />}
             fullWidth
           >
-            Send Live Breakdown SOS & Request Competing Tow Bids
+            Request Tow Offers from Nearby Tow Trucks (Pickup → Selected Destination)
           </Button>
         </Stack>
       </form>
