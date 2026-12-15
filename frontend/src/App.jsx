@@ -23,6 +23,7 @@ import { notifications } from "@mantine/notifications";
 import {
   IconAlertTriangle,
   IconBellRinging,
+  IconExternalLink,
   IconGps,
   IconHeartHandshake,
   IconLogin,
@@ -49,11 +50,18 @@ import LiveTrackingCard from "./features/sos/components/LiveTrackingCard.jsx";
 import PaymentCheckoutModal from "./features/sos/components/PaymentCheckoutModal.jsx";
 import RescueFeedbackModal from "./features/sos/components/RescueFeedbackModal.jsx";
 import SosWizardCard from "./features/sos/components/SosWizardCard.jsx";
+import TowPortalApp from "./features/tow-portal/components/TowPortalApp.jsx";
+import { playNewBidArrived } from "./features/tow-portal/utils/alertSound.js";
 
-// Default countryside highway breakdown coordinate (Hwy 401 near Rockwood / Guelph / Milton, ON)
 const DEFAULT_ORIGIN = { lat: 43.518, lng: -80.145 };
 
 export default function App() {
+  // Check URL query param `?mode=tow` for the Dedicated Tow Company Live Bidding Portal!
+  const [portalMode, setPortalMode] = useState(() => {
+    const qs = new URLSearchParams(window.location.search);
+    return qs.get("mode") === "tow" ? "tow" : "motorist";
+  });
+
   const { user, logout } = useAuth();
   const [navOpened, { toggle: toggleNav, close: closeNav }] = useDisclosure(false);
   const [authModalOpened, { open: openAuth, close: closeAuth }] = useDisclosure(false);
@@ -62,11 +70,10 @@ export default function App() {
   const [reviewOpened, { open: openReview, close: closeReview }] = useDisclosure(false);
 
   const [activeTab, setActiveTab] = useState("sos");
-  // Strict sequential rescue wizard: 0 = Step 1 (Request Help), 1 = Step 2 (Choose Tow Offer), 2 = Step 3 (Live Tracking & Timer)
   const [wizardStep, setWizardStep] = useState(0);
 
   const [origin, setOrigin] = useState(DEFAULT_ORIGIN);
-  const [gpsStatus, setGpsStatus] = useState("detecting"); // detecting | live | demo
+  const [gpsStatus, setGpsStatus] = useState("detecting");
   const [radiusKm, setRadiusKm] = useState(100);
   const [weatherCondition, setWeatherCondition] = useState("SNOW_WINDY");
   const [hasFamilyWithKids, setHasFamilyWithKids] = useState(true);
@@ -81,8 +88,10 @@ export default function App() {
   const [activeSosCode, setActiveSosCode] = useState("");
   const [activeSos, setActiveSos] = useState(null);
   const [bids, setBids] = useState([]);
+  const [notifiedTowCompanies, setNotifiedTowCompanies] = useState([]);
   const [selectedDropoffMechanic, setSelectedDropoffMechanic] = useState(null);
   const stepPanelRef = useRef(null);
+  const prevBidCountRef = useRef(0);
 
   const loadDirectoryAndSafety = useCallback(async () => {
     try {
@@ -124,7 +133,18 @@ export default function App() {
           if (found) {
             setActiveSos(found);
             const bidRes = await sosApi.listBids(found.sosCode);
-            setBids(bidRes.bids || []);
+            const nextBids = bidRes.bids || [];
+            if (silent && nextBids.length > prevBidCountRef.current && wizardStep === 1) {
+              playNewBidArrived();
+              const newest = nextBids[nextBids.length - 1];
+              notifications.show({
+                title: "New Real Tow Bid Received!",
+                message: `${newest?.providerName || "A tow company"} offered $${newest?.bidPrice} CAD (~${newest?.etaMinutes} min ETA)!`,
+                color: "teal",
+              });
+            }
+            prevBidCountRef.current = nextBids.length;
+            setBids(nextBids);
           }
         }
       } catch (err) {
@@ -133,52 +153,67 @@ export default function App() {
         }
       }
     },
-    [activeSosCode]
+    [activeSosCode, wizardStep]
   );
 
-  // AUTO-TRACK LIVE USER GPS ON APP OPEN
   useEffect(() => {
+    if (portalMode !== "motorist") return;
     if (!navigator.geolocation) {
       setGpsStatus("demo");
       return;
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const next = {
+        setOrigin({
           lat: Number(pos.coords.latitude.toFixed(5)),
           lng: Number(pos.coords.longitude.toFixed(5)),
-        };
-        setOrigin(next);
+        });
         setGpsStatus("live");
       },
-      () => {
-        setGpsStatus("demo");
-      },
+      () => setGpsStatus("demo"),
       { enableHighAccuracy: true, timeout: 6000 }
     );
-  }, []);
+  }, [portalMode]);
 
   useEffect(() => {
-    loadDirectoryAndSafety();
-  }, [loadDirectoryAndSafety]);
+    if (portalMode === "motorist") loadDirectoryAndSafety();
+  }, [portalMode, loadDirectoryAndSafety]);
 
   useEffect(() => {
-    loadSosRequests(null, true);
-  }, []);
+    if (portalMode === "motorist") loadSosRequests(null, true);
+  }, [portalMode]);
 
-  // Poll every 6s so Motorist & Tow Driver Dispatch Console stay synchronized live
+  // Fast 3-second real-time polling when waiting for bids or tracking live truck!
   useEffect(() => {
+    if (portalMode !== "motorist") return;
+    const intervalMs = wizardStep >= 1 ? 3000 : 8000;
     const id = setInterval(() => {
       loadSosRequests(activeSosCode || null, true);
-    }, 6000);
+    }, intervalMs);
     return () => clearInterval(id);
-  }, [activeSosCode, loadSosRequests]);
+  }, [portalMode, activeSosCode, wizardStep, loadSosRequests]);
+
+  // Render Dedicated Tow Company Live Bidding Portal when `?mode=tow`!
+  if (portalMode === "tow") {
+    return (
+      <TowPortalApp
+        onSwitchToMotorist={() => {
+          const url = new URL(window.location.href);
+          url.searchParams.delete("mode");
+          window.history.replaceState({}, "", url.toString());
+          setPortalMode("motorist");
+        }}
+      />
+    );
+  }
 
   async function handleSelectExistingSos(code) {
     if (!code) {
       setActiveSosCode("");
       setActiveSos(null);
       setBids([]);
+      prevBidCountRef.current = 0;
+      setNotifiedTowCompanies([]);
       setWizardStep(0);
       return;
     }
@@ -186,11 +221,12 @@ export default function App() {
     try {
       const [sosRes, bidRes] = await Promise.all([sosApi.getByCode(code), sosApi.listBids(code)]);
       setActiveSos(sosRes.sos);
-      setBids(bidRes.bids || []);
+      const loadedBids = bidRes.bids || [];
+      prevBidCountRef.current = loadedBids.length;
+      setBids(loadedBids);
       if (sosRes.sos?.pickup?.lat && sosRes.sos?.pickup?.lng) {
         setOrigin({ lat: sosRes.sos.pickup.lat, lng: sosRes.sos.pickup.lng });
       }
-      // Jump straight to the exact sequential step for this SOS
       setWizardStep(sosRes.sos?.lockedBid?.bidCode ? 2 : 1);
     } catch (err) {
       notifications.show({ title: "Could not load SOS", message: err.message, color: "red" });
@@ -239,9 +275,8 @@ export default function App() {
   const activeAssignedDispatches = sosList.filter(
     (s) => s.lockedBid?.providerCode && s.status !== "COMPLETED" && s.status !== "CANCELLED"
   );
-
-  // Only show live SOS pins/routes on map when on Step 2 or Step 3 (or if an SOS is active)
   const mapActiveSos = wizardStep > 0 ? activeSos : null;
+  const towPortalUrl = `${window.location.pathname}?mode=tow`;
 
   return (
     <AppShell
@@ -249,7 +284,6 @@ export default function App() {
       navbar={{ width: 275, breakpoint: "md", collapsed: { mobile: !navOpened } }}
       padding="md"
     >
-      {/* Responsive Top Header */}
       <AppShell.Header px="md" style={{ background: "#0b192c", color: "#ffffff", borderBottom: "1px solid #1e3554" }}>
         <Group h="100%" justify="space-between" wrap="nowrap">
           <Group gap="sm" wrap="nowrap">
@@ -266,16 +300,29 @@ export default function App() {
                   size="xs"
                   visibleFrom="xs"
                 >
-                  {gpsStatus === "live" ? "● LIVE GPS TRACKED" : "USA & CANADA 24/7"}
+                  {gpsStatus === "live" ? "● LIVE GPS" : "REAL BIDDING 24/7"}
                 </Badge>
               </Group>
               <Text size="xs" c="gray.4" visibleFrom="sm">
-                Step 1: Location & Drop-off → Step 2: Compare Tow Bids → Step 3: Green Lock & Live Arrival Timer
+                Step 1: GPS & Issue → Step 2: Real Tow Company Bids → Step 3: Green Lock & Live Timer
               </Text>
             </div>
           </Group>
 
           <Group gap="xs" wrap="nowrap">
+            <Button
+              component="a"
+              href={towPortalUrl}
+              target="_blank"
+              rel="noreferrer"
+              color="teal"
+              variant="light"
+              size="xs"
+              visibleFrom="sm"
+              rightSection={<IconExternalLink size={13} />}
+            >
+              Tow Portal (?mode=tow)
+            </Button>
             <Button
               component="a"
               href="tel:911"
@@ -284,16 +331,6 @@ export default function App() {
               leftSection={<IconPhoneCall size={14} />}
             >
               911
-            </Button>
-            <Button
-              variant="light"
-              color={gpsStatus === "live" ? "green" : "cyan"}
-              size="xs"
-              visibleFrom="sm"
-              leftSection={<IconGps size={14} />}
-              onClick={handleDetectBrowserGps}
-            >
-              {gpsStatus === "live" ? "Live GPS" : "My GPS"}
             </Button>
             {user ? (
               <Group gap={6} wrap="nowrap">
@@ -313,7 +350,6 @@ export default function App() {
         </Group>
       </AppShell.Header>
 
-      {/* Responsive Left Sidebar */}
       <AppShell.Navbar p="sm" style={{ background: "#ffffff" }}>
         <Stack justify="space-between" h="100%">
           <Stack gap="xs">
@@ -350,7 +386,7 @@ export default function App() {
             <NavLink
               active={activeTab === "sos"}
               label="Request Roadside Help"
-              description="Step 1 → 2 → 3 Guided Flow"
+              description="Step 1 → 2 → 3 Live Bidding"
               leftSection={<IconAlertTriangle size={18} color="#e03131" />}
               onClick={() => {
                 setActiveTab("sos");
@@ -390,7 +426,7 @@ export default function App() {
               description={
                 activeAssignedDispatches.length
                   ? `${activeAssignedDispatches.length} WON BID — Assist Motorist!`
-                  : "Cell-GPS Beacon & Submit Bids"
+                  : "Or open Dedicated ?mode=tow Portal"
               }
               leftSection={
                 activeAssignedDispatches.length ? (
@@ -419,14 +455,28 @@ export default function App() {
             <Divider my={4} />
 
             <Button
-              variant="light"
+              component="a"
+              href={towPortalUrl}
+              target="_blank"
+              rel="noreferrer"
+              variant="filled"
               color="teal"
+              size="xs"
+              fullWidth
+              rightSection={<IconExternalLink size={13} />}
+            >
+              Open Tow Portal (?mode=tow)
+            </Button>
+
+            <Button
+              variant="light"
+              color="blue"
               size="xs"
               fullWidth
               leftSection={<IconPlus size={14} />}
               onClick={openAddProvider}
             >
-              Add Tow Truck or Mechanic
+              Register Tow Truck / Mechanic
             </Button>
 
             <Button
@@ -451,10 +501,8 @@ export default function App() {
         </Stack>
       </AppShell.Navbar>
 
-      {/* Main Content */}
       <AppShell.Main>
         <Stack gap="md" maw={1380} mx="auto">
-          {/* Interactive Google Map Always Visible on SOS, Providers & Safety Views */}
           {activeTab !== "driver" && (
             <Card shadow="sm" padding="md" radius="md" withBorder>
               <Stack gap="sm">
@@ -517,27 +565,25 @@ export default function App() {
             </Card>
           )}
 
-          {/* Helpful hint if user's live GPS is > 200 km outside Ontario demo corridor */}
           {activeTab !== "driver" && nearbyProviders.length === 0 && (
             <Alert color="blue" title="Your Live GPS is Outside Our Seeded Demo Corridor">
               <Group justify="space-between" wrap="wrap" gap="xs">
                 <Text size="xs">
                   No shops are registered within {radiusKm} km of ({origin.lat.toFixed(3)}, {origin.lng.toFixed(3)}) yet.
-                  You can still type any custom drop-off address below, add a local shop, or switch to our Hwy 401 live corridor (Mr. Lube, Canadian Tire, Costco, Midas + Roaming Tows).
+                  You can still type any custom drop-off address below, register a local tow/mechanic, or load our Ontario Hwy 401 corridor.
                 </Text>
                 <Group gap="xs">
                   <Button size="xs" color="blue" onClick={() => setOrigin(DEFAULT_ORIGIN)}>
                     Load Hwy 401 Corridor
                   </Button>
                   <Button size="xs" variant="light" color="teal" onClick={openAddProvider}>
-                    Add Local Shop Here
+                    Register Local Shop
                   </Button>
                 </Group>
               </Group>
             </Alert>
           )}
 
-          {/* TAB 1: STRICT SEQUENTIAL 3-STEP RESCUE FLOW (STEP 1 -> STEP 2 -> STEP 3) */}
           {activeTab === "sos" && (
             <Stack gap="md" ref={stepPanelRef}>
               <Paper p="md" radius="md" withBorder bg="white">
@@ -551,18 +597,17 @@ export default function App() {
                   color="green"
                   size="sm"
                 >
+                  <Stepper.Step label="Step 1: Request Help" description="GPS, Drop-off & Issues" />
                   <Stepper.Step
-                    label="Step 1: Request Help"
-                    description="GPS, Drop-off & Issue"
-                  />
-                  <Stepper.Step
-                    label="Step 2: Choose Tow Offer"
+                    label="Step 2: Real Tow Bids"
                     description={
                       activeSos
                         ? activeSos.lockedBid?.bidCode
                           ? "Winner Locked (Green)"
-                          : `${bids.length} Live Bids Ready`
-                        : "Compare nearby tow bids"
+                          : bids.length
+                            ? `${bids.length} Live Bid(s)`
+                            : "Listening Live (3s)"
+                        : "Real bids from Tow Portal"
                     }
                     allowStepSelect={Boolean(activeSos)}
                   />
@@ -578,7 +623,6 @@ export default function App() {
                 </Stepper>
               </Paper>
 
-              {/* STEP 1 PANEL */}
               {wizardStep === 0 && (
                 <SosWizardCard
                   origin={origin}
@@ -594,11 +638,13 @@ export default function App() {
                   onSelectDropoffMechanic={(mech) => setSelectedDropoffMechanic(mech)}
                   onWeatherChange={setWeatherCondition}
                   onFamilyChange={setHasFamilyWithKids}
-                  onSosCreated={(created, initialBids = []) => {
+                  onSosCreated={(created, initialBids = [], notified = []) => {
                     setActiveSos(created);
                     setActiveSosCode(created.sosCode);
+                    prevBidCountRef.current = initialBids.length;
                     setBids(initialBids);
-                    setWizardStep(1); // Automatically advance Step 1 -> Step 2!
+                    setNotifiedTowCompanies(notified);
+                    setWizardStep(1);
                     loadSosRequests(created.sosCode, true);
                     setTimeout(() => {
                       stepPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -607,16 +653,16 @@ export default function App() {
                 />
               )}
 
-              {/* STEP 2 PANEL */}
               {wizardStep === 1 && (
                 <LiveBiddingBoard
                   activeSos={activeSos}
                   bids={bids}
+                  notifiedTowCompanies={notifiedTowCompanies}
                   onBackToStep1={() => setWizardStep(0)}
                   onGoToTracking={() => setWizardStep(2)}
                   onBidLocked={(lockedSos) => {
                     setActiveSos(lockedSos);
-                    setWizardStep(2); // Automatically advance Step 2 -> Step 3 (Green Timer & Live Map)!
+                    setWizardStep(2);
                     loadSosRequests(lockedSos.sosCode, true);
                     setTimeout(() => {
                       stepPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -626,7 +672,6 @@ export default function App() {
                 />
               )}
 
-              {/* STEP 3 PANEL */}
               {wizardStep === 2 && (
                 <LiveTrackingCard
                   activeSos={activeSos}
@@ -635,6 +680,8 @@ export default function App() {
                     setActiveSosCode("");
                     setActiveSos(null);
                     setBids([]);
+                    prevBidCountRef.current = 0;
+                    setNotifiedTowCompanies([]);
                     setWizardStep(0);
                   }}
                   onTrackingUpdated={(updated) => {
@@ -648,7 +695,6 @@ export default function App() {
             </Stack>
           )}
 
-          {/* TAB 2: NEARBY MECHANICS & TOW TRUCKS DIRECTORY */}
           {activeTab === "providers" && (
             <NearbyProvidersPanel
               providers={nearbyProviders}
@@ -661,7 +707,7 @@ export default function App() {
                 setWizardStep(0);
                 notifications.show({
                   title: "Drop-Off Destination Selected!",
-                  message: `${mech.businessName} is ready in Step 1 — choose your issue and click Request Help!`,
+                  message: `${mech.businessName} is ready in Step 1 — select issues and click Request Help!`,
                   color: "green",
                 });
               }}
@@ -669,10 +715,8 @@ export default function App() {
             />
           )}
 
-          {/* TAB 3: FAMILY WITH KIDS & HARSH WINTER SAFETY HUB */}
           {activeTab === "safety" && <FamilySafetyHub safetyData={safetyData} radiusKm={radiusKm} />}
 
-          {/* TAB 4: TOW TRUCK DRIVER DISPATCH & CELL-GPS CONSOLE */}
           {activeTab === "driver" && (
             <TowDriverConsole
               allProviders={allProviders}
@@ -691,7 +735,6 @@ export default function App() {
         </Stack>
       </AppShell.Main>
 
-      {/* Modals */}
       <AuthModal opened={authModalOpened} onClose={closeAuth} />
       <RegisterProviderModal
         opened={addProviderOpened}

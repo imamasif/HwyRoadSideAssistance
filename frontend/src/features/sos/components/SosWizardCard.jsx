@@ -280,7 +280,7 @@ export default function SosWizardCard({
 
       let bids = [];
       try {
-        const offerRes = await sosApi.requestNearbyOffers(createdRes.sos.sosCode);
+        const offerRes = { bids: [] }; // Real Bidding Mode: wait for real tow companies via ?mode=tow portal!
         bids = offerRes.bids || [];
       } catch (_offerErr) {
         bids = [];
@@ -288,11 +288,11 @@ export default function SosWizardCard({
 
       notifications.show({
         title: `Help Request Sent (${createdRes.sos.sosCode})`,
-        message: `${bids.length} nearby tow truck offers received for towing to ${dropoff.mechanicName}. Choose your winner now!`,
+        message: `Real dispatch alerts sent to ${(createdRes.notifiedTowCompanies || []).length} nearby tow companies! Waiting live for real bids from Tow Portal.`,
         color: "teal",
       });
 
-      if (onSosCreated) onSosCreated(createdRes.sos, bids);
+      if (onSosCreated) onSosCreated(createdRes.sos, [], createdRes.notifiedTowCompanies || []);
     } catch (err) {
       notifications.show({ title: "Could not submit help request", message: err.message, color: "red" });
     } finally {

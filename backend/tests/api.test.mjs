@@ -317,5 +317,9 @@ describe("HwyRoadSideAssistance End-to-End API & MongoDB Flow", () => {
     const ack = await api(`/api/sos/${sosCode}/driver-acknowledge`, { method: "POST" });
     assert.equal(ack.status, 200);
     assert.equal(ack.body.sos.lockedBid.driverAcknowledged, true);
+    const feed = await api(`/api/dispatch/tow-feed/${locked.body.sos.lockedBid.providerCode}`);
+    assert.equal(feed.status, 200);
+    assert.ok(feed.body.wonDispatches.some((w) => w.sosCode === sosCode));
+    assert.ok(feed.body.alerts.some((a) => a.eventType === "BID_WON" && a.sosCode === sosCode));
   });
 });

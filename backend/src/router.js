@@ -2,6 +2,7 @@ import { Router } from "express";
 import { getDatabaseStatus } from "./config/database.js";
 import authRoutes from "./features/auth/auth.routes.js";
 import biddingRoutes from "./features/bidding/bid.routes.js";
+import dispatchRoutes from "./features/dispatch/dispatch.routes.js";
 import paymentRoutes from "./features/payments/payment.routes.js";
 import providerRoutes from "./features/providers/provider.routes.js";
 import reviewRoutes from "./features/reviews/review.routes.js";
@@ -31,6 +32,7 @@ export function createHwyHelpRouter() {
   router.use("/safety", safetyRoutes);
   router.use("/sos", sosRoutes);
   router.use("/bids", biddingRoutes);
+  router.use("/dispatch", dispatchRoutes);
   router.use("/payments", paymentRoutes);
   router.use("/reviews", reviewRoutes);
 

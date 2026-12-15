@@ -6,6 +6,7 @@ import {
   formatArrivalClock,
   haversineKm,
 } from "../../shared/geo.js";
+import { dispatchUseCase } from "../dispatch/dispatch.usecase.js";
 import { getEffectiveCoordinates } from "../providers/provider.mapper.js";
 import { providerRepository } from "../providers/provider.repository.js";
 import { mapSosToDto } from "../sos/sos.mapper.js";
@@ -214,6 +215,7 @@ export const bidUseCase = {
     }
 
     const winningBid = await bidRepository.markBidAcceptedAndRejectOthers(sos.sosCode, bid.bidCode);
+    await dispatchUseCase.notifyWinningTowCompanyOnBidLocked(mapSosToDto(updatedSos), mapBidToDto(winningBid)).catch(() => {});
 
     return buildCommitBidResponse({
       sos: mapSosToDto(updatedSos),

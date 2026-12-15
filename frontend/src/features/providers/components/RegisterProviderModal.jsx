@@ -32,6 +32,7 @@ export default function RegisterProviderModal({ opened, onClose, origin, onCreat
     businessName: "",
     contactName: "",
     phone: "",
+    email: "",
     address: "",
     city: "Guelph",
     region: "ON",
@@ -63,7 +64,7 @@ export default function RegisterProviderModal({ opened, onClose, origin, onCreat
       const res = await providersApi.create(payload);
       notifications.show({
         title: "Registered Successfully!",
-        message: `${res.provider.businessName} is now live in the roadside directory & map.`,
+        message: `${res.provider.businessName} is now live in the roadside directory & real-time Tow Portal!`,
         color: "teal",
       });
       if (onCreated) onCreated(res.provider);
@@ -81,7 +82,7 @@ export default function RegisterProviderModal({ opened, onClose, origin, onCreat
     <Modal
       opened={opened}
       onClose={onClose}
-      title="Register Tow Truck Service or Car Mechanic Location"
+      title="Register Tow Truck Company or Car Mechanic Location"
       size="lg"
       radius="md"
     >
@@ -108,7 +109,7 @@ export default function RegisterProviderModal({ opened, onClose, origin, onCreat
             <Grid.Col span={{ base: 12, sm: 6 }}>
               <TextInput
                 label="Business / Shop Name"
-                placeholder={isTow ? "e.g., Northern Star 24/7 Flatbed" : "e.g., Canadian Tire Auto - Oakville"}
+                placeholder={isTow ? "e.g., Northern Star 24/7 Flatbed" : "e.g., Mr. Lube + Tires - Oakville"}
                 required
                 value={form.businessName}
                 onChange={(e) => setForm({ ...form, businessName: e.target.value })}
@@ -144,6 +145,15 @@ export default function RegisterProviderModal({ opened, onClose, origin, onCreat
                 required
                 value={form.phone}
                 onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              />
+            </Grid.Col>
+            <Grid.Col span={{ base: 12, sm: 6 }}>
+              <TextInput
+                label="Dispatch Email (Receives Live SOS & Bid-Won Email Alerts)"
+                type="email"
+                placeholder="dispatch@yourtowcompany.ca"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
               />
             </Grid.Col>
             <Grid.Col span={{ base: 12, sm: 6 }}>
@@ -239,7 +249,7 @@ export default function RegisterProviderModal({ opened, onClose, origin, onCreat
           />
 
           <Button type="submit" color="teal" loading={submitting} fullWidth size="md">
-            Save & Publish to Roadside Map
+            Save & Publish to Roadside Map & Tow Portal
           </Button>
         </Stack>
       </form>

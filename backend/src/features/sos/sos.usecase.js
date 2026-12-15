@@ -7,6 +7,7 @@ import {
   haversineKm,
   interpolatePosition,
 } from "../../shared/geo.js";
+import { dispatchUseCase } from "../dispatch/dispatch.usecase.js";
 import { providerRepository } from "../providers/provider.repository.js";
 import { buildSosDetailResponse, buildSosListResponse, buildTrackingResponse } from "./sos.dto.js";
 import { mapSosToDto } from "./sos.mapper.js";
@@ -29,7 +30,19 @@ export const sosUseCase = {
       status: "OPEN_FOR_BIDS",
     });
 
-    return buildSosDetailResponse(mapSosToDto(created));
+    const sosDto = mapSosToDto(created);
+    let notifiedTowCompanies = [];
+    try {
+      notifiedTowCompanies = await dispatchUseCase.notifyNearbyTowCompaniesOnNewSos(sosDto);
+    } catch (_err) {
+      notifiedTowCompanies = [];
+    }
+
+    return {
+      ...buildSosDetailResponse(sosDto),
+      notifiedTowCount: notifiedTowCompanies.length,
+      notifiedTowCompanies,
+    };
   },
 
   async listSos({ status, providerCode, lat, lng, radiusKm }) {
